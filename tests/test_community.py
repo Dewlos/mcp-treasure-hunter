@@ -113,3 +113,71 @@ def test_old_commit_and_rate_limit_and_references(tmp_path: Path) -> None:
         )
         assert ref["source_type"] == "user_discussion"
         assert len(store.list_references("io.example/quiet")) == 1
+
+
+def test_default_pacing_and_per_host_cooldown_and_github_403_ratelimit(tmp_path: Path) -> None:
+    calls: list[str] = []
+    sleeps: list[float] = []
+    now_box = [100.0]
+
+    def clock() -> float:
+        return now_box[0]
+
+    def sleep_fn(seconds: float) -> None:
+        sleeps.append(seconds)
+        now_box[0] += seconds
+
+    def http_get(url: str, headers: Mapping[str, str], timeout: float) -> HttpResult:
+        calls.append(url)
+        if "api.github.com" in url:
+            if len(calls) == 1:
+                return _resp({"stargazers_count": 1, "forks_count": 0, "pushed_at": "2026-12-20T00:00:00Z"})
+            # Second GitHub call hits GitHub's 403 x-ratelimit-remaining: 0
+            return _resp(
+                {},
+                status=403,
+                headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(time.time()) + 120)},
+            )
+        if "registry.npmjs.org" in url:
+            return _resp({"dist-tags": {"latest": "1.0.0"}, "versions": {"1.0.0": {}}})
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    import time
+
+    with InventoryDatabase(tmp_path / "inv.db") as db:
+        _seed(
+            db,
+            "io.example/rl",
+            repo="https://github.com/example/rl",
+            packages=[{"registryType": "npm", "identifier": "@example/rl"}],
+        )
+        # Default min_request_interval is 0.5s
+        store = CommunityStore(db, http_get=http_get, sleep_fn=sleep_fn, clock_fn=clock)
+        assert store.min_request_interval == 0.5
+
+        # First call succeeds (repo) and second call (/releases/latest) sleeps 0.5s then hits 403 rate limit
+        s1 = store.fetch_github_snapshot(
+            {"registry_id": "io.example/rl", "repository_url": "https://github.com/example/rl"},
+            include_release=True,
+        )
+        assert s1["verification_status"] == "verified_recent_activity"
+        assert sleeps == [0.5]
+        assert len(calls) == 2
+
+        # Next GitHub call is SHORT-CIRCUITED by local cooldown (no extra network call!)
+        s2 = store.fetch_github_snapshot(
+            {"registry_id": "io.example/rl", "repository_url": "https://github.com/example/rl"},
+            include_release=False,
+        )
+        assert s2["verification_status"] == "rate_limited"
+        assert "local cooldown active" in s2["notes"]
+        assert len(calls) == 2  # still 2!
+
+        # Different host (registry.npmjs.org) is NOT blocked by GitHub's cooldown
+        npm_snaps = store.fetch_package_snapshots(
+            {"registry_id": "io.example/rl", "packages_json": json.dumps([{"registryType": "npm", "identifier": "@example/rl"}])},
+            include_downloads=False,
+        )
+        assert npm_snaps[0]["verification_status"] == "verified_package_metadata"
+        assert len(calls) == 3
+

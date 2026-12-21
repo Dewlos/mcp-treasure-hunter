@@ -10,6 +10,7 @@ sending user secrets, or claiming popularity proves safety:
 
 from __future__ import annotations
 
+import email.utils
 import json
 import re
 import time
@@ -136,24 +137,76 @@ def _extract_packages(server_row: Mapping[str, Any]) -> list[dict[str, str]]:
     return out
 
 
+def _parse_retry_after_seconds(headers: Mapping[str, str], now_epoch: float | None = None) -> float | None:
+    """Parse Retry-After, RateLimit-Reset, or GitHub x-ratelimit-reset headers."""
+    lower = {k.lower(): v.strip() for k, v in headers.items()}
+    now_ts = time.time() if now_epoch is None else now_epoch
+
+    retry_after = lower.get("retry-after")
+    if retry_after:
+        try:
+            return max(0.0, float(retry_after))
+        except ValueError:
+            try:
+                dt = email.utils.parsedate_to_datetime(retry_after)
+                return max(0.0, dt.timestamp() - now_ts)
+            except (TypeError, ValueError, OverflowError):
+                pass
+
+    # GitHub sends Unix epoch seconds in x-ratelimit-reset
+    gh_reset = lower.get("x-ratelimit-reset")
+    if gh_reset:
+        try:
+            return max(0.0, float(gh_reset) - now_ts)
+        except ValueError:
+            pass
+
+    # IETF draft RateLimit-Reset is delta seconds
+    rl_reset = lower.get("ratelimit-reset")
+    if rl_reset:
+        try:
+            return max(0.0, float(rl_reset))
+        except ValueError:
+            pass
+
+    return None
+
+
+def _is_rate_limited(status_code: int, headers: Mapping[str, str]) -> bool:
+    if status_code == 429:
+        return True
+    if status_code == 403:
+        lower = {k.lower(): v.strip() for k, v in headers.items()}
+        if lower.get("x-ratelimit-remaining") == "0" or lower.get("ratelimit-remaining") == "0":
+            return True
+    return False
+
+
 class CommunityStore:
     """Append-only storage & read-only fetchers for community statistics."""
+
+    DEFAULT_COOLDOWN_SECONDS = 60.0
 
     def __init__(
         self,
         db: InventoryDatabase,
         http_get: HttpGet | None = None,
         timeout: float = 15.0,
-        min_request_interval: float = 0.0,
+        min_request_interval: float = 0.5,
+        max_cooldown_seconds: float = 300.0,
         sleep_fn: Callable[[float], None] | None = None,
+        clock_fn: Callable[[], float] | None = None,
     ) -> None:
         self.db = db
         self.conn = db.conn
         self._get = http_get or default_http_get
         self.timeout = timeout
-        self.min_request_interval = min_request_interval
+        self.min_request_interval = max(0.0, min_request_interval)
+        self.max_cooldown_seconds = max(0.0, max_cooldown_seconds)
         self._sleep = sleep_fn or time.sleep
-        self._last_request_at = 0.0
+        self._clock = clock_fn or time.monotonic
+        self._last_request_by_host: dict[str, float] = {}
+        self._host_cooldowns: dict[str, float] = {}
         self.initialize()
 
     def initialize(self) -> None:
@@ -161,12 +214,35 @@ class CommunityStore:
         self.conn.commit()
 
     def _rate_limited_get(self, url: str, headers: Mapping[str, str]) -> HttpResult:
-        if self.min_request_interval > 0:
-            elapsed = time.monotonic() - self._last_request_at
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+        now = self._clock()
+
+        # Fail fast without hitting the network if this host is currently rate-limited.
+        cooldown_until = self._host_cooldowns.get(host, 0.0)
+        if cooldown_until > now:
+            remaining = max(0.0, cooldown_until - now)
+            return HttpResult(
+                status_code=429,
+                body=b"",
+                headers={"retry-after": f"{remaining:.1f}", "x-local-cooldown": "1"},
+            )
+
+        if self.min_request_interval > 0 and host in self._last_request_by_host:
+            elapsed = now - self._last_request_by_host[host]
             if elapsed < self.min_request_interval:
                 self._sleep(self.min_request_interval - elapsed)
-        self._last_request_at = time.monotonic()
+                now = self._clock()
+
+        self._last_request_by_host[host] = now
         resp = self._get(url, headers, self.timeout)
+
+        if _is_rate_limited(resp.status_code, resp.headers):
+            wait = _parse_retry_after_seconds(resp.headers)
+            if wait is None:
+                wait = self.DEFAULT_COOLDOWN_SECONDS
+            capped_wait = min(max(wait, 0.0), self.max_cooldown_seconds)
+            self._host_cooldowns[host] = self._clock() + capped_wait
+
         return resp
 
     def _insert_snapshot(self, row: dict[str, Any]) -> dict[str, Any]:
@@ -248,15 +324,19 @@ class CommunityStore:
                 }
             )
 
-        if resp.status_code == 429:
-            retry_after = resp.headers.get("retry-after")
+        if _is_rate_limited(resp.status_code, resp.headers):
+            retry_after = _parse_retry_after_seconds(resp.headers)
+            local_cd = " (local cooldown active)" if resp.headers.get("x-local-cooldown") else ""
             return self._insert_snapshot(
                 {
                     "registry_id": rid,
                     "source_type": "github",
                     "source_url": api_url,
                     "verification_status": "rate_limited",
-                    "notes": f"GitHub API rate-limited (HTTP 429, Retry-After={retry_after}).",
+                    "notes": (
+                        f"GitHub API rate-limited (HTTP {resp.status_code}, "
+                        f"Retry-After={retry_after}){local_cd}."
+                    ),
                 }
             )
 
@@ -365,7 +445,9 @@ class CommunityStore:
                 )
                 continue
 
-            if resp.status_code == 429:
+            if _is_rate_limited(resp.status_code, resp.headers):
+                retry_after = _parse_retry_after_seconds(resp.headers)
+                local_cd = " (local cooldown active)" if resp.headers.get("x-local-cooldown") else ""
                 snapshots.append(
                     self._insert_snapshot(
                         {
@@ -374,7 +456,7 @@ class CommunityStore:
                             "source_url": meta_url,
                             "verification_status": "rate_limited",
                             "package_name": ident,
-                            "notes": f"{rt} API rate-limited (HTTP 429).",
+                            "notes": f"{rt} API rate-limited (HTTP {resp.status_code}, Retry-After={retry_after}){local_cd}.",
                         }
                     )
                 )
