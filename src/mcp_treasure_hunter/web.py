@@ -524,6 +524,12 @@ def _ensure_default_profile(db: InventoryDatabase) -> None:
         store.create_profile("default", "Explorer")
 
 
+class _LocalHTTPServer(ThreadingHTTPServer):
+    """Loopback HTTP server with strict exclusive port binding (safe on Windows)."""
+
+    allow_reuse_address = False
+
+
 def create_server(
     db_path: str | Path,
     host: str = "127.0.0.1",
@@ -732,7 +738,7 @@ def create_server(
             except Exception as exc:
                 self._send_json({"error": str(exc)}, status=500)
 
-    return ThreadingHTTPServer((host, port), Handler)
+    return _LocalHTTPServer((host, port), Handler)
 
 
 def serve(
@@ -740,7 +746,15 @@ def serve(
     port: int = 8765,
     open_browser: bool = True,
 ) -> None:
-    server = create_server(db_path=db_path, host="127.0.0.1", port=port)
+    try:
+        server = create_server(db_path=db_path, host="127.0.0.1", port=port)
+    except OSError as exc:
+        print(
+            f"Error: Could not bind to 127.0.0.1:{port} ({exc}). "
+            f"Another process may already be using this port — try passing --port {port + 1}.",
+            flush=True,
+        )
+        raise SystemExit(1) from exc
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"MCP Treasure Hunter local web UI running at {url} (Ctrl+C to stop)")
     if open_browser:

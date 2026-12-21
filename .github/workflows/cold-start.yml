@@ -1,0 +1,41 @@
+name: Cold-start and offline tests
+on:
+  push:
+    branches: [main, 'feat/milestone-6b-cold-start']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  clean-install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ['3.11', '3.12']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Create isolated virtual environment
+        shell: bash
+        run: python -m venv .fresh-venv
+      - name: Install in isolated environment (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          .fresh-venv/bin/python -m pip install -e '.[dev]'
+          .fresh-venv/bin/python -m pytest
+          .fresh-venv/bin/mcp-treasure-hunter inventory status --db "$RUNNER_TEMP/treasure-cold.db"
+          .fresh-venv/bin/mcp-treasure-hunter inventory validate --db "$RUNNER_TEMP/treasure-cold.db"
+          .fresh-venv/bin/mcp-treasure-hunter web --help
+      - name: Install in isolated environment (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\.fresh-venv\Scripts\python.exe -m pip install -e '.[dev]'
+          .\.fresh-venv\Scripts\python.exe -m pytest
+          .\.fresh-venv\Scripts\mcp-treasure-hunter.exe inventory status --db "$env:RUNNER_TEMP\treasure-cold.db"
+          .\.fresh-venv\Scripts\mcp-treasure-hunter.exe inventory validate --db "$env:RUNNER_TEMP\treasure-cold.db"
+          .\.fresh-venv\Scripts\mcp-treasure-hunter.exe web --help
