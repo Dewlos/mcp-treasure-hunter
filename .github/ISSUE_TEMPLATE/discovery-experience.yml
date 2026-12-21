@@ -30,3 +30,11 @@ body:
     id: suggestion
     attributes:
       label: One change that would make this better (optional)
+  - type: checkboxes
+    id: cheeky-verdict
+    attributes:
+      label: Your entirely unofficial verdict on the creator (optional)
+      description: A little self-deprecating fun. Real feedback above is still very welcome!
+      options:
+        - label: Creator is a vibe-coding, pushy git who needs to log off.
+        - label: Don't log off, just delete the account.
