@@ -12,6 +12,7 @@ from mcp_treasure_hunter import DEFAULT_API_VERSION, DEFAULT_BASE_URL
 from mcp_treasure_hunter.classifier import ClassificationStore
 from mcp_treasure_hunter.client import RegistryClient
 from mcp_treasure_hunter.community import CommunityStore
+from mcp_treasure_hunter.discovery import DiscoveryStore
 from mcp_treasure_hunter.collector import resume_collection, start_collection
 from mcp_treasure_hunter.db import InventoryDatabase
 from mcp_treasure_hunter.exporter import export_csv, export_json, export_markdown
@@ -218,6 +219,29 @@ def _build_parser() -> argparse.ArgumentParser:
     p_cm_refs.add_argument("registry_id")
     p_cm_refs.add_argument("--db", default=str(DEFAULT_DB_PATH))
 
+    # discover group (Milestone 4)
+    disc = top_sub.add_parser("discover", help="Personalized discovery and Serendipity Mode.")
+    disc_sub = disc.add_subparsers(dest="command", required=True)
+
+    p_d_gems = disc_sub.add_parser("gems", help="Find servers matching a profile's interests.")
+    p_d_gems.add_argument("--profile", required=True)
+    p_d_gems.add_argument("--limit", type=int, default=20)
+    p_d_gems.add_argument("--max-per-namespace", type=int, default=2)
+    p_d_gems.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_d_exp = disc_sub.add_parser("explore", help="Explore the inventory with optional keywords.")
+    p_d_exp.add_argument("--profile", required=True)
+    p_d_exp.add_argument("--query", default="")
+    p_d_exp.add_argument("--limit", type=int, default=20)
+    p_d_exp.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_d_sur = disc_sub.add_parser("surprise", help="Seeded Serendipity Mode picks.")
+    p_d_sur.add_argument("--profile", required=True)
+    p_d_sur.add_argument("--seed", default="treasure")
+    p_d_sur.add_argument("--limit", type=int, default=10)
+    p_d_sur.add_argument("--outside-interests", action="store_true")
+    p_d_sur.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
     return parser
 
 
@@ -352,6 +376,27 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 0
             if args.command == "references":
                 print(json.dumps(store.list_references(args.registry_id), indent=2))
+                return 0
+
+    if args.group == "discover":
+        with InventoryDatabase(args.db) as db:
+            store = DiscoveryStore(db)
+            if args.command == "gems":
+                items = store.gems(args.profile, limit=args.limit, max_per_namespace=args.max_per_namespace)
+                print(json.dumps({"mode": "gems", "count": len(items), "results": items}, indent=2))
+                return 0
+            if args.command == "explore":
+                items = store.explore(args.profile, query=args.query, limit=args.limit)
+                print(json.dumps({"mode": "explore", "query": args.query, "count": len(items), "results": items}, indent=2))
+                return 0
+            if args.command == "surprise":
+                items = store.surprise(
+                    args.profile,
+                    seed=args.seed,
+                    limit=args.limit,
+                    exclude_interests=args.outside_interests,
+                )
+                print(json.dumps({"mode": "surprise", "seed": args.seed, "count": len(items), "results": items}, indent=2))
                 return 0
 
     if args.command == "collect":
