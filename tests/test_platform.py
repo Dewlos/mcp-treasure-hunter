@@ -41,6 +41,7 @@ def _seed_servers(db: InventoryDatabase, run_id: str = "run-1") -> None:
         ),
     ]
     db.commit_page(run_id, page_number=1, request_cursor=None, next_cursor=None, records=recs, seen_cursors=[])
+    PlatformStore(db)  # ensures v2 migration columns exist
     db.conn.execute("UPDATE servers SET last_seen_run_id = ?", (run_id,))
     db.conn.commit()
 
