@@ -201,6 +201,32 @@ class ReportEngine:
             "items": items,
         }
 
+    @staticmethod
+    def _safe_profile_dir(out_dir: str | Path, profile_id: str) -> Path:
+        """Resolve export directory safely inside `out_dir`.
+
+        Existing profiles remain readable in SQLite even if their ID contains
+        unusual characters, but unsafe IDs cannot create paths outside `out_dir`.
+        """
+        if not profile_id or not profile_id.strip():
+            raise ValueError("profile_id must not be blank for report export")
+        if (
+            "\x00" in profile_id
+            or "/" in profile_id
+            or "\\" in profile_id
+            or ".." in profile_id
+            or profile_id in (".", "..")
+            or (len(profile_id) >= 2 and profile_id[1] == ":")
+        ):
+            raise ValueError(f"Unsafe profile_id for filesystem export: {profile_id!r}")
+        base_dir = Path(out_dir).resolve()
+        dest_dir = (base_dir / profile_id).resolve()
+        try:
+            dest_dir.relative_to(base_dir)
+        except ValueError as exc:
+            raise ValueError(f"Unsafe profile_id escapes report directory: {profile_id!r}") from exc
+        return dest_dir
+
     def export_report(
         self,
         profile_id: str,
@@ -209,8 +235,8 @@ class ReportEngine:
         fmt: str = "all",
         limit: int = 200,
     ) -> list[str]:
+        dest_dir = self._safe_profile_dir(out_dir, profile_id)
         report = self.build_report(profile_id=profile_id, report_type=report_type, limit=limit)
-        dest_dir = Path(out_dir) / profile_id
         dest_dir.mkdir(parents=True, exist_ok=True)
         base = f"{report_type}-report"
         written: list[str] = []

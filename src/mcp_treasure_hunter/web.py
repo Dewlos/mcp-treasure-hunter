@@ -332,6 +332,29 @@ async function loadExplore(query) {
   renderCards(document.getElementById('discover-results'), data.results);
 }
 
+function safeExternalUrl(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch (_) {
+    return null;
+  }
+  return null;
+}
+
+function appendExternalLink(parent, label, rawUrl) {
+  if (!rawUrl) return;
+  const safe = safeExternalUrl(rawUrl);
+  if (safe) {
+    parent.appendChild(el('p', null, label + ': ', el('a', { href: safe, target: '_blank', rel: 'noopener noreferrer' }, rawUrl)));
+  } else {
+    parent.appendChild(el('p', { class: 'meta' }, label + ': ' + rawUrl + ' (link disabled: unsafe URL scheme)'));
+  }
+}
+
 async function openDetails(rid) {
   currentServerId = rid;
   switchScreen('details');
@@ -342,12 +365,8 @@ async function openDetails(rid) {
   body.appendChild(el('h2', { style: 'margin-top:0;' }, d.server.title || d.server.registry_id));
   body.appendChild(el('div', { class: 'meta' }, d.server.registry_id + ' • Version: ' + (d.server.latest_version || 'unknown') + ' • Status: ' + (d.server.registry_status || 'unknown')));
   body.appendChild(el('p', null, d.server.description || '(No description)'));
-  if (d.server.repository_url) {
-    body.appendChild(el('p', null, 'Repository: ', el('a', { href: d.server.repository_url, target: '_blank', rel: 'noopener noreferrer' }, d.server.repository_url)));
-  }
-  if (d.server.website_url) {
-    body.appendChild(el('p', null, 'Website: ', el('a', { href: d.server.website_url, target: '_blank', rel: 'noopener noreferrer' }, d.server.website_url)));
-  }
+  appendExternalLink(body, 'Repository', d.server.repository_url);
+  appendExternalLink(body, 'Website', d.server.website_url);
 
   // Labels
   const lblBar = el('div', { class: 'actions', style: 'margin:0.8rem 0;' });
@@ -469,6 +488,34 @@ init().catch(err => showToast('Error: ' + err.message));
 </body>
 </html>
 """
+
+
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def is_safe_external_url(url: str | None) -> bool:
+    """Allow only http:// and https:// external URLs."""
+    if not url or not isinstance(url, str):
+        return False
+    parsed = urllib.parse.urlparse(url.strip())
+    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+
+
+def _is_loopback_host_header(host_header: str | None) -> bool:
+    if not host_header:
+        return True
+    parsed = urllib.parse.urlparse(f"http://{host_header.strip()}")
+    return (parsed.hostname or "").lower() in _LOOPBACK_HOSTS
+
+
+def _is_loopback_origin_header(origin_header: str | None) -> bool:
+    if not origin_header:
+        return True
+    parsed = urllib.parse.urlparse(origin_header.strip())
+    return (
+        parsed.scheme.lower() == "http"
+        and (parsed.hostname or "").lower() in _LOOPBACK_HOSTS
+    )
 
 
 def _ensure_default_profile(db: InventoryDatabase) -> None:
@@ -613,6 +660,12 @@ def create_server(
         def do_POST(self) -> None:  # noqa: N802
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
+            if not _is_loopback_host_header(self.headers.get("Host")):
+                self._send_json({"error": "Forbidden: non-loopback Host header"}, status=403)
+                return
+            if not _is_loopback_origin_header(self.headers.get("Origin")):
+                self._send_json({"error": "Forbidden: cross-origin POST rejected"}, status=403)
+                return
             try:
                 body = self._read_json()
                 with InventoryDatabase(db_path) as db:

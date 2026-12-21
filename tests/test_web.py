@@ -113,3 +113,65 @@ def test_local_web_ui_end_to_end(tmp_path: Path) -> None:
 def test_refuses_non_loopback_bind(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="127.0.0.1"):
         create_server(db_path=tmp_path / "x.db", host="0.0.0.0", port=0)
+
+
+def test_url_scheme_validation_and_origin_and_path_traversal(tmp_path: Path) -> None:
+    import urllib.error
+    from mcp_treasure_hunter.web import is_safe_external_url
+
+    # Legitimate URLs allowed
+    assert is_safe_external_url("https://github.com/Dewlos/mcp-treasure-hunter") is True
+    assert is_safe_external_url("https://example.com/path?a=1&b=2#top") is True
+    assert is_safe_external_url("http://example.org:8080/docs") is True
+    # Unsafe URL schemes rejected
+    assert is_safe_external_url("javascript:alert(1)") is False
+    assert is_safe_external_url("data:text/html,<script>alert(1)</script>") is False
+    assert is_safe_external_url("vbscript:msgbox(1)") is False
+    assert is_safe_external_url("file:///C:/Windows/win.ini") is False
+    assert is_safe_external_url("") is False
+    assert is_safe_external_url(None) is False
+
+    db_path = tmp_path / "sec.db"
+    export_dir = tmp_path / "exports"
+    server = create_server(db_path=db_path, host="127.0.0.1", port=0, export_dir=export_dir)
+    port = server.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        # Cross-origin POST rejected with 403
+        req = urllib.request.Request(
+            base + "/api/profiles",
+            data=json.dumps({"profile_id": "evil", "display_name": "Evil"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Origin": "https://evil.example"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(req, timeout=5)
+        assert exc.value.code == 403
+
+        # Same-origin loopback POST allowed (201)
+        req_ok = urllib.request.Request(
+            base + "/api/profiles",
+            data=json.dumps({"profile_id": "safe", "display_name": "Safe"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Origin": base},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_ok, timeout=5) as resp:
+            assert resp.status == 201
+
+        # Path traversal in report export rejected with 400
+        req_trav = urllib.request.Request(
+            base + "/api/reports/export",
+            data=json.dumps({"profile_id": "../escape", "report_type": "all", "format": "json"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_trav:
+            urllib.request.urlopen(req_trav, timeout=5)
+        assert exc_trav.value.code == 400
+        assert not (tmp_path / "escape").exists()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
