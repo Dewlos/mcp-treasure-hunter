@@ -1,0 +1,49 @@
+name: Bug Report
+description: Something broke, failed to install, or behaved unexpectedly.
+title: '[Bug]: '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Privacy reminder
+        Never submit passwords, API keys, tokens, environment variables, private notes, browsing history, profile exports, or identifying local paths. Redact screenshots and logs.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: What did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Installed using ...
+        2. Ran ...
+        3. Saw ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant error output (redacted)
+      render: text
+  - type: dropdown
+    id: inventory
+    attributes:
+      label: Registry inventory source
+      options:
+        - Seeded / starter inventory
+        - Freshly built / updated inventory
+        - Not sure / failed before loading
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: OS, Python version, and install method.
+      placeholder: Windows 11 / Python 3.12 / pip in venv
+    validations:
+      required: true

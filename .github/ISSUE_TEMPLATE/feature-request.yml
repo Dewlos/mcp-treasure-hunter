@@ -1,0 +1,25 @@
+name: Feature Request
+description: Suggest an improvement for a future release.
+title: '[Feature]: '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Privacy reminder
+        Never submit passwords, API keys, tokens, environment variables, private notes, browsing history, profile exports, or identifying local paths. Public beta prioritizes stability; suggestions are for post-beta planning.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)
