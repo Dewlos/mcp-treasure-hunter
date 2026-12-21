@@ -115,6 +115,28 @@ def test_refuses_non_loopback_bind(tmp_path: Path) -> None:
         create_server(db_path=tmp_path / "x.db", host="0.0.0.0", port=0)
 
 
+def test_duplicate_port_fails_cleanly_and_original_stays_up(tmp_path: Path) -> None:
+    db_path = tmp_path / "port.db"
+    server = create_server(db_path=db_path, host="127.0.0.1", port=0)
+    port = server.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        # Second bind on the same port must fail cleanly (even on Windows)
+        with pytest.raises(OSError):
+            create_server(db_path=db_path, host="127.0.0.1", port=port)
+
+        # Original server remains fully operational
+        code, raw = _req(base, "/api/status")
+        assert code == 200
+        assert json.loads(raw)["total_servers"] == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_url_scheme_validation_and_origin_and_path_traversal(tmp_path: Path) -> None:
     import urllib.error
     from mcp_treasure_hunter.web import is_safe_external_url

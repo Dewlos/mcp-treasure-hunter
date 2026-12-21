@@ -16,6 +16,7 @@ py -m venv .venv
 
 ```powershell
 .\.venv\Scripts\mcp-treasure-hunter.exe inventory collect --db data/starter-test.db --limit 25 --max-pages 1
+.\.venv\Scripts\mcp-treasure-hunter.exe classify init --db data/starter-test.db
 .\.venv\Scripts\mcp-treasure-hunter.exe inventory status --db data/starter-test.db
 .\.venv\Scripts\mcp-treasure-hunter.exe inventory validate --db data/starter-test.db
 ```
@@ -25,6 +26,8 @@ py -m venv .venv
 ```powershell
 .\.venv\Scripts\mcp-treasure-hunter.exe web --db data/starter-test.db
 ```
+
+*(Note: `classify init` builds the local SQLite FTS5 search index used by Explore Everything and Find My Gems. If the default port `8765` is already in use, pass `--port 8766`.)*
 
 Use the local URL printed by the command. The web server should bind only to loopback. If collection fails or returns zero servers, do not claim discovery is working: check connectivity, rate limits and registry availability; retry later. No data is collected from your browser history.
 
