@@ -11,6 +11,7 @@ from typing import Sequence
 from mcp_treasure_hunter import DEFAULT_API_VERSION, DEFAULT_BASE_URL
 from mcp_treasure_hunter.classifier import ClassificationStore
 from mcp_treasure_hunter.client import RegistryClient
+from mcp_treasure_hunter.community import CommunityStore
 from mcp_treasure_hunter.collector import resume_collection, start_collection
 from mcp_treasure_hunter.db import InventoryDatabase
 from mcp_treasure_hunter.exporter import export_csv, export_json, export_markdown
@@ -188,6 +189,35 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rp_gen.add_argument("--limit", type=int, default=200)
     p_rp_gen.add_argument("--db", default=str(DEFAULT_DB_PATH))
 
+    # community group (Milestone 3B)
+    comm = top_sub.add_parser("community", help="Collect and view read-only community statistics.")
+    comm_sub = comm.add_subparsers(dest="command", required=True)
+
+    p_cm_fetch = comm_sub.add_parser("fetch", help="Fetch GitHub & package community stats for a server.")
+    p_cm_fetch.add_argument("registry_id")
+    p_cm_fetch.add_argument("--skip-downloads", action="store_true")
+    p_cm_fetch.add_argument("--skip-release", action="store_true")
+    p_cm_fetch.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_cm_hist = comm_sub.add_parser("history", help="Show historical community snapshots for a server.")
+    p_cm_hist.add_argument("registry_id")
+    p_cm_hist.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_cm_ref = comm_sub.add_parser("add-reference", help="Record a community feedback reference link.")
+    p_cm_ref.add_argument("registry_id")
+    p_cm_ref.add_argument("--url", required=True)
+    p_cm_ref.add_argument(
+        "--source-type",
+        required=True,
+        choices=["independent_review", "maintainer_statement", "user_discussion", "documentation", "blog_post", "other"],
+    )
+    p_cm_ref.add_argument("--summary", required=True)
+    p_cm_ref.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_cm_refs = comm_sub.add_parser("references", help="List recorded community feedback references.")
+    p_cm_refs.add_argument("registry_id")
+    p_cm_refs.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
     return parser
 
 
@@ -301,6 +331,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print(json.dumps({"exported_files": files}, indent=2))
             return 0
+
+    if args.group == "community":
+        with InventoryDatabase(args.db) as db:
+            store = CommunityStore(db)
+            if args.command == "fetch":
+                res = store.fetch_all_for_server(
+                    args.registry_id,
+                    include_release=not args.skip_release,
+                    include_downloads=not args.skip_downloads,
+                )
+                print(json.dumps(res, indent=2))
+                return 0
+            if args.command == "history":
+                print(json.dumps(store.get_history(args.registry_id), indent=2))
+                return 0
+            if args.command == "add-reference":
+                ref = store.add_reference(args.registry_id, args.url, args.source_type, args.summary)
+                print(json.dumps(ref, indent=2))
+                return 0
+            if args.command == "references":
+                print(json.dumps(store.list_references(args.registry_id), indent=2))
+                return 0
 
     if args.command == "collect":
         client = RegistryClient(
