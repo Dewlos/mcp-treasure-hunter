@@ -14,6 +14,8 @@ from mcp_treasure_hunter.client import RegistryClient
 from mcp_treasure_hunter.collector import resume_collection, start_collection
 from mcp_treasure_hunter.db import InventoryDatabase
 from mcp_treasure_hunter.exporter import export_csv, export_json, export_markdown
+from mcp_treasure_hunter.profiles import PlatformStore, VALID_ANNOTATION_SOURCES
+from mcp_treasure_hunter.reports import REPORT_TYPES, ReportEngine
 
 DEFAULT_DB_PATH = Path("data") / "inventory.db"
 DEFAULT_EXPORT_DIR = Path("data") / "exports"
@@ -103,6 +105,89 @@ def _build_parser() -> argparse.ArgumentParser:
     p_c_export.add_argument("--db", default=str(DEFAULT_DB_PATH), help="Path to SQLite database.")
     p_c_export.add_argument("--out-dir", default=str(Path("data") / "reports"), help="Output directory.")
 
+    # profile group (MCP Treasure Hunter 2.0)
+    prof = top_sub.add_parser("profile", help="Manage local user profiles and custom interests.")
+    prof_sub = prof.add_subparsers(dest="command", required=True)
+
+    p_pr_create = prof_sub.add_parser("create", help="Create a local profile.")
+    p_pr_create.add_argument("profile_id", help="Unique profile identifier.")
+    p_pr_create.add_argument("--name", required=True, help="Display name.")
+    p_pr_create.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_pr_list = prof_sub.add_parser("list", help="List all local profiles.")
+    p_pr_list.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_pr_show = prof_sub.add_parser("show", help="Show a profile and its interests.")
+    p_pr_show.add_argument("profile_id")
+    p_pr_show.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_pr_del = prof_sub.add_parser("delete", help="Delete a local profile.")
+    p_pr_del.add_argument("profile_id")
+    p_pr_del.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_pr_int = prof_sub.add_parser("add-interest", help="Add or update a custom interest on a profile.")
+    p_pr_int.add_argument("profile_id")
+    p_pr_int.add_argument("interest_slug")
+    p_pr_int.add_argument("--name", required=True)
+    p_pr_int.add_argument("--description", default="")
+    p_pr_int.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    # label group (MCP Treasure Hunter 2.0)
+    lbl = top_sub.add_parser("label", help="Manage persistent multi-label server annotations.")
+    lbl_sub = lbl.add_subparsers(dest="command", required=True)
+
+    p_lb_list = lbl_sub.add_parser("list", help="List default and custom labels.")
+    p_lb_list.add_argument("--profile", default="", help="Optional profile ID for custom labels.")
+    p_lb_list.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_lb_create = lbl_sub.add_parser("create", help="Create a custom label.")
+    p_lb_create.add_argument("label_id")
+    p_lb_create.add_argument("--name", required=True)
+    p_lb_create.add_argument("--profile", default="")
+    p_lb_create.add_argument("--description", default="")
+    p_lb_create.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_lb_add = lbl_sub.add_parser("add", help="Attach a label to a server for a profile.")
+    p_lb_add.add_argument("registry_id")
+    p_lb_add.add_argument("--profile", required=True)
+    p_lb_add.add_argument("--label", required=True)
+    p_lb_add.add_argument("--source", choices=list(VALID_ANNOTATION_SOURCES), default="user")
+    p_lb_add.add_argument("--explanation", default=None)
+    p_lb_add.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_lb_get = lbl_sub.add_parser("for-server", help="Show all labels for a server and profile.")
+    p_lb_get.add_argument("registry_id")
+    p_lb_get.add_argument("--profile", required=True)
+    p_lb_get.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    # note group (MCP Treasure Hunter 2.0)
+    nt = top_sub.add_parser("note", help="Manage persistent personal research notes.")
+    nt_sub = nt.add_subparsers(dest="command", required=True)
+
+    p_nt_add = nt_sub.add_parser("add", help="Add a note to a server for a profile.")
+    p_nt_add.add_argument("registry_id")
+    p_nt_add.add_argument("--profile", required=True)
+    p_nt_add.add_argument("--content", required=True)
+    p_nt_add.add_argument("--tags", nargs="*", default=[])
+    p_nt_add.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_nt_list = nt_sub.add_parser("list", help="List notes for a profile (optionally filtered by server).")
+    p_nt_list.add_argument("--profile", required=True)
+    p_nt_list.add_argument("--server", default=None)
+    p_nt_list.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    # report group (MCP Treasure Hunter 2.0)
+    rep = top_sub.add_parser("report", help="Generate personalized multi-format reports.")
+    rep_sub = rep.add_subparsers(dest="command", required=True)
+
+    p_rp_gen = rep_sub.add_parser("generate", help="Export a personalized report.")
+    p_rp_gen.add_argument("--profile", required=True)
+    p_rp_gen.add_argument("--type", choices=list(REPORT_TYPES), default="all")
+    p_rp_gen.add_argument("--format", choices=["markdown", "html", "csv", "json", "all"], default="all")
+    p_rp_gen.add_argument("--out-dir", default=str(Path("data") / "reports"))
+    p_rp_gen.add_argument("--limit", type=int, default=200)
+    p_rp_gen.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
     return parser
 
 
@@ -148,6 +233,74 @@ def main(argv: Sequence[str] | None = None) -> int:
                 files = store.export_reports(args.out_dir)
                 print(json.dumps({"exported_files": files}, indent=2))
                 return 0
+
+    if args.group == "profile":
+        with InventoryDatabase(args.db) as db:
+            store = PlatformStore(db)
+            if args.command == "create":
+                print(json.dumps(store.create_profile(args.profile_id, args.name), indent=2))
+                return 0
+            if args.command == "list":
+                print(json.dumps(store.list_profiles(), indent=2))
+                return 0
+            if args.command == "show":
+                prof = store.get_profile(args.profile_id)
+                if prof is None:
+                    print(f"Error: Profile '{args.profile_id}' not found.", file=sys.stderr)
+                    return 1
+                print(json.dumps(prof, indent=2))
+                return 0
+            if args.command == "delete":
+                print(json.dumps({"deleted": store.delete_profile(args.profile_id)}, indent=2))
+                return 0
+            if args.command == "add-interest":
+                rec = store.add_interest(args.profile_id, args.interest_slug, args.name, args.description)
+                print(json.dumps(rec, indent=2))
+                return 0
+
+    if args.group == "label":
+        with InventoryDatabase(args.db) as db:
+            store = PlatformStore(db)
+            if args.command == "list":
+                print(json.dumps(store.list_labels(args.profile), indent=2))
+                return 0
+            if args.command == "create":
+                print(json.dumps(store.create_label(args.label_id, args.name, args.profile, args.description), indent=2))
+                return 0
+            if args.command == "add":
+                rec = store.annotate_server(
+                    args.registry_id, args.profile, args.label,
+                    source=args.source, explanation=args.explanation,
+                )
+                print(json.dumps(rec, indent=2))
+                return 0
+            if args.command == "for-server":
+                print(json.dumps(store.get_annotations(args.registry_id, args.profile), indent=2))
+                return 0
+
+    if args.group == "note":
+        with InventoryDatabase(args.db) as db:
+            store = PlatformStore(db)
+            if args.command == "add":
+                rec = store.add_note(args.profile, args.registry_id, args.content, args.tags)
+                print(json.dumps(rec, indent=2))
+                return 0
+            if args.command == "list":
+                print(json.dumps(store.list_notes(args.profile, args.server), indent=2))
+                return 0
+
+    if args.group == "report":
+        with InventoryDatabase(args.db) as db:
+            engine = ReportEngine(db)
+            files = engine.export_report(
+                profile_id=args.profile,
+                report_type=args.type,
+                out_dir=args.out_dir,
+                fmt=args.format,
+                limit=args.limit,
+            )
+            print(json.dumps({"exported_files": files}, indent=2))
+            return 0
 
     if args.command == "collect":
         client = RegistryClient(
