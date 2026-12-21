@@ -191,3 +191,20 @@ def test_report_generation_all_formats_and_separation(tmp_path: Path) -> None:
         # Recommendations exclude explicitly rejected items
         rec_report = engine.build_report("tyler", report_type="recommendations")
         assert [i["registry_id"] for i in rec_report["items"]] == ["ca.example/archive"]
+
+
+def test_unsafe_existing_profile_id_stays_readable_but_cannot_escape_exports(tmp_path: Path) -> None:
+    import pytest
+
+    with InventoryDatabase(tmp_path / "inv.db") as db:
+        _seed_servers(db)
+        store = PlatformStore(db)
+        store.create_profile("../legacy", "Legacy User")
+        # Existing profile remains fully readable
+        assert store.get_profile("../legacy")["display_name"] == "Legacy User"
+        engine = ReportEngine(db, store)
+        assert engine.build_report("../legacy", report_type="all")["profile"]["profile_id"] == "../legacy"
+        # Filesystem export rejects unsafe path traversal IDs
+        with pytest.raises(ValueError, match="Unsafe profile_id"):
+            engine.export_report("../legacy", report_type="all", out_dir=tmp_path / "reports", fmt="json")
+        assert not (tmp_path / "legacy").exists()

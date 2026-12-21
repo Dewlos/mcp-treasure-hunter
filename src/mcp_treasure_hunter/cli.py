@@ -18,6 +18,7 @@ from mcp_treasure_hunter.db import InventoryDatabase
 from mcp_treasure_hunter.exporter import export_csv, export_json, export_markdown
 from mcp_treasure_hunter.profiles import PlatformStore, VALID_ANNOTATION_SOURCES
 from mcp_treasure_hunter.reports import REPORT_TYPES, ReportEngine
+from mcp_treasure_hunter.web import serve as serve_web
 
 DEFAULT_DB_PATH = Path("data") / "inventory.db"
 DEFAULT_EXPORT_DIR = Path("data") / "exports"
@@ -242,6 +243,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_d_sur.add_argument("--outside-interests", action="store_true")
     p_d_sur.add_argument("--db", default=str(DEFAULT_DB_PATH))
 
+    # web group (Milestone 5)
+    p_web = top_sub.add_parser("web", help="Launch the friendly local-only web interface (127.0.0.1).")
+    p_web.add_argument("--db", default=str(DEFAULT_DB_PATH))
+    p_web.add_argument("--port", type=int, default=8765)
+    p_web.add_argument("--no-browser", action="store_true")
+
     return parser
 
 
@@ -377,6 +384,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.command == "references":
                 print(json.dumps(store.list_references(args.registry_id), indent=2))
                 return 0
+
+    if args.group == "web":
+        serve_web(db_path=args.db, port=args.port, open_browser=not args.no_browser)
+        return 0
 
     if args.group == "discover":
         with InventoryDatabase(args.db) as db:

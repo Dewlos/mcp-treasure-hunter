@@ -7,6 +7,7 @@ name = "mcp-treasure-hunter"
 version = "0.1.0"
 description = "Resumable inventory collector for the Official Model Context Protocol Registry."
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.11"
 dependencies = []
 
