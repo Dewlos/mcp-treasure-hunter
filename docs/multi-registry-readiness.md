@@ -86,7 +86,7 @@ Never merge records solely by display name or description similarity.
 | **`distinct`** | Evidence indicates separate implementations (even if targeting the same external service). |
 | **`unresolved`** | Insufficient metadata to decide. |
 
-**Annotation survival:** User labels (`server_annotations`) and notes (`research_notes`) reference `canonical_id` (with backward-compatible lookup from legacy `registry_id`). Splitting or re-merging a `possible_match` preserves every annotation and note in history.
+**Annotation survival & reversible mapping:** Never automatically reassign personal annotations during identity resolution. User labels (`server_annotations`) and notes (`research_notes`) must retain an immutable, reversible reference to the original `(source_id, source_server_id)` listing alongside any resolved `canonical_id`. If two records are merged and later split, every user immediately retains exact provenance of which original server they annotated.
 
 ## 5. Source Attribution & Licensing Matrix
 
