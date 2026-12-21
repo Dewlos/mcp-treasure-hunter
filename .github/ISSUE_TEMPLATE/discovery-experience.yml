@@ -1,0 +1,32 @@
+name: Discovery Experience
+description: Feedback on recommendations, search, navigation, and usability.
+title: '[Discovery]: '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Privacy reminder
+        Never submit passwords, API keys, tokens, environment variables, private notes, browsing history, profile exports, or identifying local paths. Redact screenshots and logs.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of the experience?
+      options:
+        - Personalized recommendations
+        - Browsing / filtering MCP servers
+        - Community statistics
+        - Favorites and notes workflow
+        - Exported report usefulness
+        - Setup / first-run clarity
+    validations:
+      required: true
+  - type: textarea
+    id: feedback
+    attributes:
+      label: What worked well or felt confusing?
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: One change that would make this better (optional)
