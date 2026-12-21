@@ -110,6 +110,45 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
+    if args.group == "classify":
+        with InventoryDatabase(args.db) as db:
+            store = ClassificationStore(db)
+            if args.command == "init":
+                cats, rules = store.seed_defaults()
+                indexed = store.rebuild_fts()
+                print(json.dumps({"categories": cats, "rules": rules, "fts_indexed": indexed}, indent=2))
+                return 0
+            if args.command == "run":
+                fts_indexed = store.rebuild_fts() if args.rebuild_fts else None
+                res = store.run_deterministic()
+                payload = res.__dict__.copy()
+                if fts_indexed is not None:
+                    payload["fts_indexed"] = fts_indexed
+                print(json.dumps(payload, indent=2))
+                return 0
+            if args.command == "search":
+                results = store.search_fts(args.query, limit=args.limit)
+                print(json.dumps({"query": args.query, "count": len(results), "results": results}, indent=2))
+                return 0
+            if args.command == "summary":
+                print(json.dumps(store.summary(), indent=2))
+                return 0
+            if args.command == "review":
+                rec = store.add_human_review(
+                    registry_id=args.registry_id,
+                    category_id=args.category,
+                    decision=args.decision,
+                    notes=args.notes,
+                    reviewer=args.reviewer,
+                )
+                effective = store.effective_classifications(args.registry_id)
+                print(json.dumps({"review": rec, "effective": effective}, indent=2))
+                return 0
+            if args.command == "export":
+                files = store.export_reports(args.out_dir)
+                print(json.dumps({"exported_files": files}, indent=2))
+                return 0
+
     if args.command == "collect":
         client = RegistryClient(
             base_url=args.base_url,
@@ -193,45 +232,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 written.append(str(export_markdown(db, target)))
         print(json.dumps({"exported_files": written}, indent=2))
         return 0
-
-    if args.group == "classify":
-        with InventoryDatabase(args.db) as db:
-            store = ClassificationStore(db)
-            if args.command == "init":
-                cats, rules = store.seed_defaults()
-                indexed = store.rebuild_fts()
-                print(json.dumps({"categories": cats, "rules": rules, "fts_indexed": indexed}, indent=2))
-                return 0
-            if args.command == "run":
-                fts_indexed = store.rebuild_fts() if args.rebuild_fts else None
-                res = store.run_deterministic()
-                payload = res.__dict__.copy()
-                if fts_indexed is not None:
-                    payload["fts_indexed"] = fts_indexed
-                print(json.dumps(payload, indent=2))
-                return 0
-            if args.command == "search":
-                results = store.search_fts(args.query, limit=args.limit)
-                print(json.dumps({"query": args.query, "count": len(results), "results": results}, indent=2))
-                return 0
-            if args.command == "summary":
-                print(json.dumps(store.summary(), indent=2))
-                return 0
-            if args.command == "review":
-                rec = store.add_human_review(
-                    registry_id=args.registry_id,
-                    category_id=args.category,
-                    decision=args.decision,
-                    notes=args.notes,
-                    reviewer=args.reviewer,
-                )
-                effective = store.effective_classifications(args.registry_id)
-                print(json.dumps({"review": rec, "effective": effective}, indent=2))
-                return 0
-            if args.command == "export":
-                files = store.export_reports(args.out_dir)
-                print(json.dumps({"exported_files": files}, indent=2))
-                return 0
 
     if args.command == "validate":
         with InventoryDatabase(args.db) as db:
