@@ -1,0 +1,80 @@
+# MCP Treasure Hunter — Workbench
+
+## 1. Project Identity
+- **Name**: MCP Treasure Hunter (`Dewlos/mcp-treasure-hunter`)
+- **Creator**: Dewlo
+- **License**: MIT (`Copyright (c) 2026 Dewlo`)
+- **Type**: Local-first Official MCP Registry discovery, classification, and research companion (zero runtime dependencies, Python 3.11+ stdlib only)
+
+## 2. Current Development Status
+- **Public beta published**: `v0.1.0-beta.1` (prerelease, public repository)
+- **Post-beta polish merged**: PR #12 (profile selection/refresh, Gems prefix stripping, read-only category browser, GET `Host` check, bounded pagination) and PR #13 (read-only `My Collection → Previously Discussed` view)
+- **Open PRs**: None (prior to this documentation PR)
+
+## 3. Where We Left Off
+- All v0.1.0-beta.1 and post-beta UI polish branches are squash-merged into `main` and synced with `origin/main`.
+- Project is ready to pause cleanly while gathering beta feedback.
+
+## 4. Stable Commit
+- **Branch**: `main`
+- **Commit**: `77ff33aef6985e63c780e8e8969b7f4708c64ce5`
+
+## 5. Implemented Capabilities
+- Resumable, cursor-based Official MCP Registry collector (`inventory collect|resume|status|export|validate`)
+- SQLite inventory with WAL mode, transactional batch commits, and FTS5 full-text search (`classify`)
+- Local user profiles, custom interests, multi-label annotations, and research notes with edit history (`profile`, `label`, `note`)
+- Personalized discovery (`discover gems|explore|surprise`), namespace diversity, and bracketed-prefix stripping
+- Read-only, rate-limited community statistics with per-host cooldowns (`community fetch|history|add-reference|references`)
+- Multi-format report exports (`report generate` — Markdown, HTML, CSV, JSON)
+- Loopback-only (`127.0.0.1`) local web UI with URL scheme guard, report path-traversal guard, GET/POST `Host` and POST `Origin` checks, strict Windows exclusive port binding, read-only **Browse Categories**, and **Previously Discussed** view
+
+## 6. Planned Capabilities (Post-Beta)
+- Multi-registry adapters (Glama first, then evaluate Smithery/PulseMCP — see `docs/multi-registry-readiness.md`)
+- Expanded community feedback & evidence providers (when prioritized)
+- Public feedback triage from beta issue forms
+
+## 7. Known Issues & Limitations
+- No bundled starter database yet; first-run users run a bounded `inventory collect` + `classify init`.
+- Official MCP Registry only.
+- Stars, forks, and download counts are popularity signals only — never proof of security.
+- Not an MCP server installer or security scanner.
+
+## 8. Development Environment
+- **OS**: Windows 11 (CI covers Ubuntu & Windows, Python 3.11 & 3.12)
+- **Local Python**: `3.13.14` inside `.venv`
+- **Runtime deps**: None (stdlib only) | **Dev deps**: `pytest>=8.0` (`pytest==9.2.0`)
+
+## 9. Verified Setup & Test Commands
+```powershell
+.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.venv\Scripts\pytest.exe -q
+.venv\Scripts\mcp-treasure-hunter.exe web --db data/inventory.db
+```
+
+## 10. Privacy & Governance Boundaries
+- Personal databases (`data/*.db`), backups (`data/backups/`), reports (`data/reports/`), profiles, and notes stay **strictly local** and must never be pushed to GitHub.
+- Do not rely on `.gitignore` alone — always verify both `.gitignore` rules and tracked Git files (`git ls-files` and relevant history) before pushing.
+- Never modify an external Obsidian vault automatically.
+- Never install or execute discovered MCP servers.
+
+## 11. Branch & PR Workflow
+- Work on dedicated feature/fix/docs branches off `main`.
+- Require all 4 GitHub Actions checks (Ubuntu/Windows Python 3.11 & 3.12) and Graphify to pass before squash-merging.
+- Do not force-push or rewrite history.
+
+## 12. Next Recommended Action
+- Pause active feature work and gather beta feedback from GitHub issue forms.
+
+## 13. Five-Item Shutdown Checklist
+1. Confirm `git status` is clean and `main` matches `origin/main`.
+2. Stop any running `mcp-treasure-hunter web` process (`Ctrl+C`).
+3. Confirm both `.gitignore` and tracked files exclude any local databases, backups, or private reports.
+4. Confirm zero open PRs or unintended unpushed commits.
+5. Record the current stable commit SHA before closing the editor.
+
+## 14. Resume Procedure
+1. `git status` (confirm clean working tree and current branch).
+2. `git fetch origin` (read-only check for remote updates; compare `HEAD` vs. `origin/main` before deciding whether to merge/pull).
+3. `.venv\Scripts\pytest.exe -q` (confirm offline tests pass).
+4. `.venv\Scripts\mcp-treasure-hunter.exe web --db data/inventory.db` and open the printed `http://127.0.0.1:<port>/` URL.
+```
