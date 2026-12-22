@@ -299,6 +299,77 @@ def test_api_unclassified_database_is_honest(tmp_path: Path) -> None:
         assert w.status("/api/library?data_type=pdf") == 404
 
 
+def test_get_endpoints_never_create_or_modify_tables(tmp_path: Path) -> None:
+    """Regression: GET handlers must not create M04 tables or write rows."""
+    p = tmp_path / "ro.db"
+    with InventoryDatabase(p) as db:
+        _seed(db)
+
+    def schema_and_counts() -> tuple:
+        with InventoryDatabase(p) as db:
+            tables = sorted(r[0] for r in db.conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table','index')"))
+            return tuple(tables), db.conn.execute("SELECT COUNT(*) FROM servers").fetchone()[0]
+
+    with _Web(p) as w:
+        # Server startup applies pre-M04 base/profile schema; snapshot after startup, before any GET.
+        before = schema_and_counts()
+        assert "platform_types" not in before[0]
+        for path in (
+            "/api/platforms", "/api/datatypes", "/api/platforms/npm", "/api/datatypes/pdf",
+            "/api/library?platform=npm", "/api/library", "/api/servers/io.example%2Fdoc-conv/classification",
+        ):
+            w.status(path)
+    assert schema_and_counts() == before
+
+    # Classified DB: GETs leave every M04 row untouched.
+    q = _classified_db(tmp_path, "ro2.db")
+    def rows():
+        with InventoryDatabase(q) as db:
+            return [tuple(r) for t in ("server_platform_assignments", "server_data_type_assignments", "platform_types", "data_types")
+                    for r in db.conn.execute(f"SELECT * FROM {t} ORDER BY 1,2,3")]
+    snap = rows()
+    with _Web(q) as w:
+        w.get("/api/library?platform=npm&data_type=json")
+        w.get("/api/servers/io.example%2Fdoc-conv/classification")
+        w.get("/api/platforms")
+    assert rows() == snap
+
+    # Partially initialised DB (only platform tables present): GETs must not create the rest.
+    r = _classified_db(tmp_path, "ro3.db")
+    with InventoryDatabase(r) as db:
+        with db.conn:
+            db.conn.execute("DROP TABLE server_data_type_assignments")
+            db.conn.execute("DROP TABLE data_types")
+    with _Web(r) as w:
+        assert w.get("/api/platforms")
+        assert w.get("/api/servers/io.example%2Fdoc-conv/classification")["data_types"] == []
+        assert w.status("/api/datatypes/pdf") == 404
+    with InventoryDatabase(r) as db:
+        names = {x[0] for x in db.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "data_types" not in names and "server_data_type_assignments" not in names
+
+
+def test_generic_http_not_classified_as_streamable_http(tmp_path: Path) -> None:
+    with InventoryDatabase(tmp_path / "http.db") as db:
+        db.create_run("r1", api_version="v0.1", base_url="https://example.test", page_limit=10)
+        envs = [
+            _env("io.example/generic", "Plain thing.",
+                 packages=[{"registryType": "npm", "identifier": "g", "version": "1", "transport": {"type": "http"}}],
+                 remotes=[{"type": "http", "url": "https://x.test/mcp"}]),
+            _env("io.example/explicit", "Plain thing two.",
+                 remotes=[{"type": "streamable-http", "url": "https://x.test/mcp"}]),
+        ]
+        db.commit_page("r1", 1, None, None, [parse_server_envelope(e, api_version="v0.1") for e in envs], [])
+        s = PlatformDataTypeStore(db)
+        s.run_platforms()
+        gen = _ids(s.platforms_for_server("io.example/generic"), "platform_id")
+        assert "streamable-http" not in gen and "sse" not in gen and "stdio" not in gen
+        assert gen == {"npm"}
+        exp = s.platforms_for_server("io.example/explicit")
+        assert _ids(exp, "platform_id") == {"streamable-http"}
+        assert exp[0]["evidence"] == "remotes_json.type=streamable-http"
+
+
 def test_combined_filtering_and_or_semantics(tmp_path: Path) -> None:
     db_path = _classified_db(tmp_path, "combo.db")
     with _Web(db_path) as w:

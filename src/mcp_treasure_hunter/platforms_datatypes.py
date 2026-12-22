@@ -183,7 +183,6 @@ _TRANSPORT_ALIASES = {
     "sse": "sse",
     "streamable-http": "streamable-http",
     "streamable_http": "streamable-http",
-    "http": "streamable-http",
 }
 
 
@@ -231,11 +230,13 @@ def structured_platforms(packages_json: str | None, remotes_json: str | None) ->
 class PlatformDataTypeStore:
     """Seeds vocabularies, classifies servers, and answers read-only queries."""
 
-    def __init__(self, db: InventoryDatabase) -> None:
+    def __init__(self, db: InventoryDatabase, *, create_schema: bool = True) -> None:
+        """``create_schema=False`` gives a strictly read-only store (used by GET handlers)."""
         self.db = db
         self.conn: sqlite3.Connection = db.conn
-        self.conn.executescript(SCHEMA_SQL)
-        self.conn.commit()
+        if create_schema:
+            self.conn.executescript(SCHEMA_SQL)
+            self.conn.commit()
 
     # -- seeding -----------------------------------------------------------
     def seed_platforms(self) -> int:

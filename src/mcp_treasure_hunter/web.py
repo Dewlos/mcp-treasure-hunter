@@ -961,7 +961,7 @@ def create_server(
                         if not table_exists(db.conn, "platform_types" if is_plat else "data_types"):
                             self._send_json([])
                             return
-                        store = PlatformDataTypeStore(db)
+                        store = PlatformDataTypeStore(db, create_schema=False)
                         if is_plat:
                             kind = qs.get("kind", [None])[0]
                             if kind is not None and kind not in PLATFORM_KINDS:
@@ -1050,9 +1050,9 @@ def create_server(
                             return
                         plats = dt = []
                         if table_exists(db.conn, "platform_types"):
-                            plats = PlatformDataTypeStore(db).platforms_for_server(rid)
+                            plats = PlatformDataTypeStore(db, create_schema=False).platforms_for_server(rid)
                         if table_exists(db.conn, "data_types"):
-                            dt = PlatformDataTypeStore(db).data_types_for_server(rid)
+                            dt = PlatformDataTypeStore(db, create_schema=False).data_types_for_server(rid)
                         self._send_json({"registry_id": rid, "platforms": plats, "data_types": dt})
                         return
 
