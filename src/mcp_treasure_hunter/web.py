@@ -25,6 +25,13 @@ from mcp_treasure_hunter.profiles import (
     PlatformStore,
     get_exclusive_group,
 )
+from mcp_treasure_hunter.platforms_datatypes import (
+    PLATFORM_KINDS,
+    SLUG_RE,
+    PlatformDataTypeStore,
+    library_query,
+    table_exists,
+)
 from mcp_treasure_hunter.reports import REPORT_TYPES, ReportEngine
 
 INDEX_HTML = r"""<!doctype html>
@@ -131,6 +138,8 @@ INDEX_HTML = r"""<!doctype html>
       <select id="tax-subject" aria-label="Subject"></select>
       <select id="tax-topic" aria-label="Topic"></select>
       <select id="fn-select" aria-label="Function"></select>
+      <select id="platform-select" aria-label="Platform"></select>
+      <select id="datatype-select" aria-label="Data Type"></select>
       <button class="btn primary" id="btn-load-taxonomy">Browse</button>
     </div>
     <div id="tax-breadcrumb" class="meta" style="margin-bottom:0.75rem;"></div>
@@ -331,6 +340,8 @@ async function refreshProfiles(selectId) {
 
 let taxonomyNodes = [];
 let functionNodes = [];
+let platformNodes = [];
+let datatypeNodes = [];
 let taxOffset = 0;
 const TAX_LIMIT = 30;
 
@@ -373,6 +384,8 @@ async function initTaxonomyBrowser() {
   if (!taxonomyNodes.length) {
     taxonomyNodes = await api('/api/taxonomy');
     functionNodes = await api('/api/functions');
+    platformNodes = await api('/api/platforms');
+    datatypeNodes = await api('/api/datatypes');
     fillTaxSelect(document.getElementById('tax-area'), taxonomyNodes.filter(n => n.level === 'area'), 'Select area');
     fillTaxSelect(document.getElementById('tax-domain'), [], 'All domains');
     fillTaxSelect(document.getElementById('tax-subject'), [], 'All subjects');
@@ -383,10 +396,29 @@ async function initTaxonomyBrowser() {
     for (const f of functionNodes) {
       fnSel.appendChild(el('option', { value: f.function_id }, f.display_name + ' (' + f.server_count.toLocaleString() + ')'));
     }
-    document.getElementById('tax-area').onchange = () => { fnSel.value = ''; updateTaxChildren('area'); };
-    document.getElementById('tax-domain').onchange = () => { fnSel.value = ''; updateTaxChildren('domain'); };
-    document.getElementById('tax-subject').onchange = () => { fnSel.value = ''; updateTaxChildren('subject'); };
-    document.getElementById('tax-topic').onchange = () => { fnSel.value = ''; taxOffset = 0; loadTaxonomyResults(); };
+    const plSel = document.getElementById('platform-select');
+    const dtSel = document.getElementById('datatype-select');
+    plSel.innerHTML = '';
+    plSel.appendChild(el('option', { value: '' }, 'All platforms'));
+    const kindLabels = { runtime: 'Packaging / runtime', transport: 'Transport', integration: 'Integration platforms' };
+    for (const kind of ['runtime', 'transport', 'integration']) {
+      const grp = el('optgroup', { label: kindLabels[kind] });
+      for (const p of platformNodes.filter(x => x.kind === kind)) {
+        grp.appendChild(el('option', { value: p.platform_id }, p.display_name + ' (' + p.server_count.toLocaleString() + ')'));
+      }
+      plSel.appendChild(grp);
+    }
+    dtSel.innerHTML = '';
+    dtSel.appendChild(el('option', { value: '' }, 'All data types'));
+    for (const d of datatypeNodes) {
+      dtSel.appendChild(el('option', { value: d.data_type_id }, d.display_name + ' (' + d.server_count.toLocaleString() + ')'));
+    }
+    plSel.onchange = () => { taxOffset = 0; loadTaxonomyResults(); };
+    dtSel.onchange = () => { taxOffset = 0; loadTaxonomyResults(); };
+    document.getElementById('tax-area').onchange = () => { updateTaxChildren('area'); };
+    document.getElementById('tax-domain').onchange = () => { updateTaxChildren('domain'); };
+    document.getElementById('tax-subject').onchange = () => { updateTaxChildren('subject'); };
+    document.getElementById('tax-topic').onchange = () => { taxOffset = 0; loadTaxonomyResults(); };
     fnSel.onchange = () => { taxOffset = 0; loadTaxonomyResults(); };
     document.getElementById('btn-load-taxonomy').onclick = () => { taxOffset = 0; loadTaxonomyResults(); };
     document.getElementById('btn-tax-prev').onclick = () => { taxOffset = Math.max(0, taxOffset - TAX_LIMIT); loadTaxonomyResults(); };
@@ -397,21 +429,34 @@ async function initTaxonomyBrowser() {
 
 async function loadTaxonomyResults() {
   const fnId = document.getElementById('fn-select').value;
-  const tid = fnId ? '' : selectedTaxId();
+  const plId = document.getElementById('platform-select').value;
+  const dtId = document.getElementById('datatype-select').value;
+  const tid = selectedTaxId();
   const bc = document.getElementById('tax-breadcrumb');
   const container = document.getElementById('tax-results');
   const pageInfo = document.getElementById('tax-page-info');
-  if (!fnId && !tid) {
+  if (!fnId && !tid && !plId && !dtId) {
     bc.textContent = 'Select an Area, Domain, Subject, Topic, or Function above to browse universal classifications.';
     container.innerHTML = '';
     pageInfo.textContent = '';
     return;
   }
-  const url = fnId
-    ? ('/api/functions/' + encodeURIComponent(fnId) + '?limit=' + TAX_LIMIT + '&offset=' + taxOffset)
-    : ('/api/taxonomy/' + encodeURIComponent(tid) + '?limit=' + TAX_LIMIT + '&offset=' + taxOffset);
+  const qp = new URLSearchParams();
+  if (tid) qp.set('taxonomy', tid);
+  if (fnId) qp.set('function', fnId);
+  if (plId) qp.set('platform', plId);
+  if (dtId) qp.set('data_type', dtId);
+  qp.set('limit', TAX_LIMIT);
+  qp.set('offset', taxOffset);
+  const url = '/api/library?' + qp.toString();
   bc.textContent = fnId ? ('Function: ' + fnId) : ('Path: ' + tid.replaceAll('.', ' → '));
   const data = await api(url);
+  const crumbs = [];
+  if (tid) crumbs.push('Topic: ' + tid);
+  if (fnId) crumbs.push('Function: ' + fnId);
+  if (plId) crumbs.push('Platform: ' + plId);
+  if (dtId) crumbs.push('Data type: ' + dtId);
+  bc.textContent = crumbs.join('  AND  ');
   container.innerHTML = '';
   if (!data.results || !data.results.length) {
     container.appendChild(el('div', { class: 'panel' }, 'No servers currently classified under this node.'));
@@ -419,7 +464,7 @@ async function loadTaxonomyResults() {
     for (const item of data.results) {
       const card = el('div', { class: 'card' });
       card.appendChild(el('h3', null, item.title || item.registry_id));
-      card.appendChild(el('div', { class: 'meta' }, item.registry_id + ' • Source: ' + item.source_id + ' • Confidence: ' + (item.confidence == null ? 'n/a' : item.confidence)));
+      card.appendChild(el('div', { class: 'meta' }, item.registry_id + ' • Source: ' + (item.source_id || 'library') + ' • Confidence: ' + (item.confidence == null ? 'n/a' : item.confidence)));
       card.appendChild(el('p', null, item.description || '(No description provided)'));
       if (item.evidence) card.appendChild(el('div', { class: 'meta' }, 'Evidence: ' + item.evidence));
       card.appendChild(el('div', { class: 'actions' },
@@ -909,6 +954,106 @@ def create_server(
                                 ).fetchone()[0]
                             )
                         self._send_json(profs)
+                        return
+
+                    if path in ("/api/platforms", "/api/datatypes"):
+                        is_plat = path == "/api/platforms"
+                        if not table_exists(db.conn, "platform_types" if is_plat else "data_types"):
+                            self._send_json([])
+                            return
+                        store = PlatformDataTypeStore(db)
+                        if is_plat:
+                            kind = qs.get("kind", [None])[0]
+                            if kind is not None and kind not in PLATFORM_KINDS:
+                                self._send_json({"error": f"Invalid kind: {kind!r}"}, status=400)
+                                return
+                            self._send_json(store.list_platforms(kind))
+                        else:
+                            self._send_json(store.list_data_types())
+                        return
+
+                    if path.startswith("/api/platforms/") or path.startswith("/api/datatypes/"):
+                        is_plat = path.startswith("/api/platforms/")
+                        slug = urllib.parse.unquote(path.split("/", 3)[3])
+                        if not SLUG_RE.match(slug):
+                            self._send_json({"error": f"Invalid {'platform_id' if is_plat else 'data_type_id'}: {slug!r}"}, status=400)
+                            return
+                        limit = _parse_bounded_int(qs.get("limit", ["30"])[0], "limit", minimum=1, maximum=100)
+                        offset = _parse_bounded_int(qs.get("offset", ["0"])[0], "offset", minimum=0)
+                        ttable, tcol = ("platform_types", "platform_id") if is_plat else ("data_types", "data_type_id")
+                        if not table_exists(db.conn, ttable) or db.conn.execute(
+                            f"SELECT 1 FROM {ttable} WHERE {tcol} = ?", (slug,)
+                        ).fetchone() is None:
+                            self._send_json({"error": f"Unknown {tcol}: {slug}"}, status=404)
+                            return
+                        data = library_query(
+                            db.conn,
+                            platform_ids=[slug] if is_plat else None,
+                            data_type_ids=None if is_plat else [slug],
+                            limit=limit,
+                            offset=offset,
+                        )
+                        data[tcol] = slug
+                        self._send_json(data)
+                        return
+
+                    if path == "/api/library":
+                        limit = _parse_bounded_int(qs.get("limit", ["30"])[0], "limit", minimum=1, maximum=100)
+                        offset = _parse_bounded_int(qs.get("offset", ["0"])[0], "offset", minimum=0)
+                        tax_id = qs.get("taxonomy", [""])[0] or None
+                        fn_id = qs.get("function", [""])[0] or None
+                        plat_ids = [v for raw in qs.get("platform", []) for v in raw.split(",") if v]
+                        dt_ids = [v for raw in qs.get("data_type", []) for v in raw.split(",") if v]
+                        if len(plat_ids) > 20 or len(dt_ids) > 20:
+                            self._send_json({"error": "Too many filter values (max 20 per dimension)"}, status=400)
+                            return
+                        if tax_id is not None and not _TAXONOMY_ID_RE.match(tax_id):
+                            self._send_json({"error": f"Invalid taxonomy: {tax_id!r}"}, status=400)
+                            return
+                        for label, value in [("function", fn_id), *[("platform", v) for v in plat_ids], *[("data_type", v) for v in dt_ids]]:
+                            if value is not None and not SLUG_RE.match(value):
+                                self._send_json({"error": f"Invalid {label}: {value!r}"}, status=400)
+                                return
+                        checks = [
+                            ("taxonomy", "taxonomy_nodes", "taxonomy_id", [tax_id] if tax_id else []),
+                            ("function", "function_types", "function_id", [fn_id] if fn_id else []),
+                            ("platform", "platform_types", "platform_id", plat_ids),
+                            ("data_type", "data_types", "data_type_id", dt_ids),
+                        ]
+                        for label, ttable, tcol, values in checks:
+                            for v in values:
+                                if not table_exists(db.conn, ttable) or db.conn.execute(
+                                    f"SELECT 1 FROM {ttable} WHERE {tcol} = ?", (v,)
+                                ).fetchone() is None:
+                                    self._send_json({"error": f"Unknown {label}: {v}"}, status=404)
+                                    return
+                        self._send_json(
+                            library_query(
+                                db.conn,
+                                taxonomy_id=tax_id,
+                                function_id=fn_id,
+                                platform_ids=plat_ids or None,
+                                data_type_ids=dt_ids or None,
+                                limit=limit,
+                                offset=offset,
+                            )
+                        )
+                        return
+
+                    if path.startswith("/api/servers/") and path.endswith("/classification"):
+                        rid = urllib.parse.unquote(path[len("/api/servers/") : -len("/classification")])
+                        if not rid or len(rid) > 300 or not re.match(r"^[A-Za-z0-9._/@:-]+$", rid):
+                            self._send_json({"error": f"Invalid registry_id: {rid!r}"}, status=400)
+                            return
+                        if db.conn.execute("SELECT 1 FROM servers WHERE registry_id = ?", (rid,)).fetchone() is None:
+                            self._send_json({"error": f"Unknown registry_id: {rid}"}, status=404)
+                            return
+                        plats = dt = []
+                        if table_exists(db.conn, "platform_types"):
+                            plats = PlatformDataTypeStore(db).platforms_for_server(rid)
+                        if table_exists(db.conn, "data_types"):
+                            dt = PlatformDataTypeStore(db).data_types_for_server(rid)
+                        self._send_json({"registry_id": rid, "platforms": plats, "data_types": dt})
                         return
 
                     if path == "/api/functions":

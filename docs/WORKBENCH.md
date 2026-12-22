@@ -8,8 +8,8 @@
 
 ## 2. Current Development Status
 - **Latest published beta**: `v0.1.0-beta.3` (prerelease, `62db81a`)
-- **Active milestone**: **Milestone 03** (`feat/milestone-03-function-classification`) — Universal function classification
-- **Next milestone**: **Milestone 04** (Platform and Data Type Classification — do not start until Milestone 03 is reviewed/merged)
+- **Active milestone**: **Milestone 04** (`feat/milestone-04-platforms-datatypes`) — Platform and Data Type classification (PR open, awaiting review; not merged or released)
+- **Previous milestone**: Milestone 03 (universal function classification) merged via PR #18 (`50fc78c`)
 
 ## 3. Where We Left Off
 - All v0.1.0-beta.1 and post-beta UI polish branches are squash-merged into `main` and synced with `origin/main`.
@@ -28,7 +28,14 @@
 - Multi-format report exports (`report generate` — Markdown, HTML, CSV, JSON)
 - Loopback-only (`127.0.0.1`) local web UI with URL scheme guard, report path-traversal guard, GET/POST `Host` and POST `Origin` checks, strict Windows exclusive port binding, read-only **Browse Categories**, and **Previously Discussed** view
 
-## 6. Planned Capabilities (Post-Beta)
+## 6. Milestone 04 — Platforms & Data Types
+- Module `platforms_datatypes.py`; additive tables `platform_types`, `server_platform_assignments`, `data_types`, `server_data_type_assignments` (all carry `source_id` default `official`, `rule_version`, `confidence`, `evidence`).
+- Platforms: `runtime` (npm, pypi, oci-docker), `transport` (stdio, sse, streamable-http), `integration` (SaaS + operating systems). Runtime/transport come from `packages_json` / `remotes_json` (confidence 1.0); integration and data types use text rules over name/title/description (0.5–0.8). Unmatched servers stay unresolved.
+- Re-run replaces rows only for scanned servers of the given `source_id` (all rule versions); unscanned servers and other sources are preserved.
+- CLI: `platforms|datatypes init|run|list|for-server`. API (read-only): `/api/platforms[/id]`, `/api/datatypes[/id]`, `/api/servers/<id>/classification`, `/api/library` (Topic AND Function AND Platform AND Data Type; OR within a dimension via comma/repeated values; limit 1..100, offset >= 0).
+- Universal Library tab: Platform and Data Type dropdowns, combined filtering, pagination reset on change.
+
+## 6b. Planned Capabilities (Post-Beta)
 - Multi-registry adapters (Glama first, then evaluate Smithery/PulseMCP — see `docs/multi-registry-readiness.md`)
 - Expanded community feedback & evidence providers (when prioritized)
 - Public feedback triage from beta issue forms
@@ -36,6 +43,7 @@
 ## 7. Known Issues & Limitations
 - No bundled starter database yet; first-run users run a bounded `inventory collect` + `classify init`.
 - Official MCP Registry only.
+- Platform/data-type text rules are heuristic; only registry runtime/transport metadata is authoritative. Registry package types `mcpb`, `cargo`, `nuget` are not in the runtime vocabulary yet.
 - Stars, forks, and download counts are popularity signals only — never proof of security.
 - Not an MCP server installer or security scanner.
 
