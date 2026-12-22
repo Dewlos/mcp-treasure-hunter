@@ -659,6 +659,7 @@ init().catch(err => showToast('Error: ' + err.message));
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _CATEGORY_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_TAXONOMY_ID_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,127}$")
 
 
 def _parse_bounded_int(raw: str, name: str, minimum: int, maximum: int | None = None) -> int:
@@ -782,6 +783,78 @@ def create_server(
                                 ).fetchone()[0]
                             )
                         self._send_json(profs)
+                        return
+
+                    if path == "/api/taxonomy":
+                        has_tax = db.conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='taxonomy_nodes'"
+                        ).fetchone()
+                        if has_tax is None:
+                            self._send_json([])
+                            return
+                        rows = db.conn.execute(
+                            """
+                            SELECT n.taxonomy_id, n.level, n.parent_id, n.display_name, n.description,
+                                   COUNT(DISTINCT a.registry_id) AS server_count
+                            FROM taxonomy_nodes n
+                            LEFT JOIN server_taxonomy_assignments a ON a.taxonomy_id = n.taxonomy_id
+                            GROUP BY n.taxonomy_id, n.level, n.parent_id, n.display_name, n.description
+                            ORDER BY n.taxonomy_id ASC
+                            """
+                        ).fetchall()
+                        self._send_json([dict(r) for r in rows])
+                        return
+
+                    if path.startswith("/api/taxonomy/"):
+                        tid = urllib.parse.unquote(path[len("/api/taxonomy/") :])
+                        if not _TAXONOMY_ID_RE.match(tid) or ".." in tid:
+                            self._send_json({"error": f"Invalid taxonomy_id: {tid!r}"}, status=400)
+                            return
+                        limit = _parse_bounded_int(qs.get("limit", ["30"])[0], "limit", minimum=1, maximum=100)
+                        offset = _parse_bounded_int(qs.get("offset", ["0"])[0], "offset", minimum=0)
+                        has_tax = db.conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='taxonomy_nodes'"
+                        ).fetchone()
+                        if has_tax is None:
+                            self._send_json({"error": f"Unknown taxonomy_id: {tid}"}, status=404)
+                            return
+                        exists = db.conn.execute(
+                            "SELECT 1 FROM taxonomy_nodes WHERE taxonomy_id = ?", (tid,)
+                        ).fetchone()
+                        if exists is None:
+                            self._send_json({"error": f"Unknown taxonomy_id: {tid}"}, status=404)
+                            return
+                        total = int(
+                            db.conn.execute(
+                                "SELECT COUNT(DISTINCT registry_id) FROM server_taxonomy_assignments WHERE taxonomy_id = ?",
+                                (tid,),
+                            ).fetchone()[0]
+                        )
+                        rows = db.conn.execute(
+                            """
+                            SELECT s.registry_id, s.name, s.title, s.description,
+                                   s.registry_status, s.repository_url,
+                                   a.source_id, a.confidence, a.evidence, a.rule_version
+                            FROM server_taxonomy_assignments a
+                            JOIN servers s ON s.registry_id = a.registry_id
+                            WHERE a.taxonomy_id = ?
+                            ORDER BY COALESCE(a.confidence, 0) DESC, s.registry_id ASC
+                            LIMIT ? OFFSET ?
+                            """,
+                            (tid, limit, offset),
+                        ).fetchall()
+                        results = [dict(r) for r in rows]
+                        self._send_json(
+                            {
+                                "taxonomy_id": tid,
+                                "limit": limit,
+                                "offset": offset,
+                                "total": total,
+                                "has_more": (offset + len(results)) < total,
+                                "count": len(results),
+                                "results": results,
+                            }
+                        )
                         return
 
                     if path == "/api/categories":
