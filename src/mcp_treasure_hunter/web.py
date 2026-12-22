@@ -124,12 +124,13 @@ INDEX_HTML = r"""<!doctype html>
 
   <!-- 1a. Universal Library (hierarchical Area -> Domain -> Subject -> Topic browser) -->
   <section id="screen-library" class="screen">
-    <div class="notice">Universal library taxonomy (independent of personal interests, labels, and tags). Browse Area → Domain → Subject → Topic.</div>
+    <div class="notice">Universal library taxonomy &amp; functions (independent of personal interests, labels, and tags). Browse Area → Domain → Subject → Topic or filter by Function.</div>
     <div class="toolbar">
       <select id="tax-area" aria-label="Area"></select>
       <select id="tax-domain" aria-label="Domain"></select>
       <select id="tax-subject" aria-label="Subject"></select>
       <select id="tax-topic" aria-label="Topic"></select>
+      <select id="fn-select" aria-label="Function"></select>
       <button class="btn primary" id="btn-load-taxonomy">Browse</button>
     </div>
     <div id="tax-breadcrumb" class="meta" style="margin-bottom:0.75rem;"></div>
@@ -329,6 +330,7 @@ async function refreshProfiles(selectId) {
 }
 
 let taxonomyNodes = [];
+let functionNodes = [];
 let taxOffset = 0;
 const TAX_LIMIT = 30;
 
@@ -370,14 +372,22 @@ function updateTaxChildren(changedLevel) {
 async function initTaxonomyBrowser() {
   if (!taxonomyNodes.length) {
     taxonomyNodes = await api('/api/taxonomy');
+    functionNodes = await api('/api/functions');
     fillTaxSelect(document.getElementById('tax-area'), taxonomyNodes.filter(n => n.level === 'area'), 'Select area');
     fillTaxSelect(document.getElementById('tax-domain'), [], 'All domains');
     fillTaxSelect(document.getElementById('tax-subject'), [], 'All subjects');
     fillTaxSelect(document.getElementById('tax-topic'), [], 'All topics');
-    document.getElementById('tax-area').onchange = () => updateTaxChildren('area');
-    document.getElementById('tax-domain').onchange = () => updateTaxChildren('domain');
-    document.getElementById('tax-subject').onchange = () => updateTaxChildren('subject');
-    document.getElementById('tax-topic').onchange = () => { taxOffset = 0; loadTaxonomyResults(); };
+    const fnSel = document.getElementById('fn-select');
+    fnSel.innerHTML = '';
+    fnSel.appendChild(el('option', { value: '' }, 'All functions'));
+    for (const f of functionNodes) {
+      fnSel.appendChild(el('option', { value: f.function_id }, f.display_name + ' (' + f.server_count.toLocaleString() + ')'));
+    }
+    document.getElementById('tax-area').onchange = () => { fnSel.value = ''; updateTaxChildren('area'); };
+    document.getElementById('tax-domain').onchange = () => { fnSel.value = ''; updateTaxChildren('domain'); };
+    document.getElementById('tax-subject').onchange = () => { fnSel.value = ''; updateTaxChildren('subject'); };
+    document.getElementById('tax-topic').onchange = () => { fnSel.value = ''; taxOffset = 0; loadTaxonomyResults(); };
+    fnSel.onchange = () => { taxOffset = 0; loadTaxonomyResults(); };
     document.getElementById('btn-load-taxonomy').onclick = () => { taxOffset = 0; loadTaxonomyResults(); };
     document.getElementById('btn-tax-prev').onclick = () => { taxOffset = Math.max(0, taxOffset - TAX_LIMIT); loadTaxonomyResults(); };
     document.getElementById('btn-tax-next').onclick = () => { taxOffset += TAX_LIMIT; loadTaxonomyResults(); };
@@ -386,18 +396,22 @@ async function initTaxonomyBrowser() {
 }
 
 async function loadTaxonomyResults() {
-  const tid = selectedTaxId();
+  const fnId = document.getElementById('fn-select').value;
+  const tid = fnId ? '' : selectedTaxId();
   const bc = document.getElementById('tax-breadcrumb');
   const container = document.getElementById('tax-results');
   const pageInfo = document.getElementById('tax-page-info');
-  if (!tid) {
-    bc.textContent = 'Select an Area, Domain, Subject, or Topic above to browse universal classifications.';
+  if (!fnId && !tid) {
+    bc.textContent = 'Select an Area, Domain, Subject, Topic, or Function above to browse universal classifications.';
     container.innerHTML = '';
     pageInfo.textContent = '';
     return;
   }
-  bc.textContent = 'Path: ' + tid.replaceAll('.', ' → ');
-  const data = await api('/api/taxonomy/' + encodeURIComponent(tid) + '?limit=' + TAX_LIMIT + '&offset=' + taxOffset);
+  const url = fnId
+    ? ('/api/functions/' + encodeURIComponent(fnId) + '?limit=' + TAX_LIMIT + '&offset=' + taxOffset)
+    : ('/api/taxonomy/' + encodeURIComponent(tid) + '?limit=' + TAX_LIMIT + '&offset=' + taxOffset);
+  bc.textContent = fnId ? ('Function: ' + fnId) : ('Path: ' + tid.replaceAll('.', ' → '));
+  const data = await api(url);
   container.innerHTML = '';
   if (!data.results || !data.results.length) {
     container.appendChild(el('div', { class: 'panel' }, 'No servers currently classified under this node.'));
@@ -895,6 +909,78 @@ def create_server(
                                 ).fetchone()[0]
                             )
                         self._send_json(profs)
+                        return
+
+                    if path == "/api/functions":
+                        has_fn = db.conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='function_types'"
+                        ).fetchone()
+                        if has_fn is None:
+                            self._send_json([])
+                            return
+                        rows = db.conn.execute(
+                            """
+                            SELECT f.function_id, f.display_name, f.description,
+                                   COUNT(DISTINCT a.registry_id) AS server_count
+                            FROM function_types f
+                            LEFT JOIN server_function_assignments a ON a.function_id = f.function_id
+                            GROUP BY f.function_id, f.display_name, f.description
+                            ORDER BY server_count DESC, f.function_id ASC
+                            """
+                        ).fetchall()
+                        self._send_json([dict(r) for r in rows])
+                        return
+
+                    if path.startswith("/api/functions/"):
+                        fid = urllib.parse.unquote(path[len("/api/functions/") :])
+                        if not _CATEGORY_ID_RE.match(fid):
+                            self._send_json({"error": f"Invalid function_id: {fid!r}"}, status=400)
+                            return
+                        limit = _parse_bounded_int(qs.get("limit", ["30"])[0], "limit", minimum=1, maximum=100)
+                        offset = _parse_bounded_int(qs.get("offset", ["0"])[0], "offset", minimum=0)
+                        has_fn = db.conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='function_types'"
+                        ).fetchone()
+                        if has_fn is None:
+                            self._send_json({"error": f"Unknown function_id: {fid}"}, status=404)
+                            return
+                        exists = db.conn.execute(
+                            "SELECT 1 FROM function_types WHERE function_id = ?", (fid,)
+                        ).fetchone()
+                        if exists is None:
+                            self._send_json({"error": f"Unknown function_id: {fid}"}, status=404)
+                            return
+                        total = int(
+                            db.conn.execute(
+                                "SELECT COUNT(DISTINCT registry_id) FROM server_function_assignments WHERE function_id = ?",
+                                (fid,),
+                            ).fetchone()[0]
+                        )
+                        rows = db.conn.execute(
+                            """
+                            SELECT s.registry_id, s.name, s.title, s.description,
+                                   s.registry_status, s.repository_url,
+                                   a.source_id, a.confidence, a.evidence, a.rule_version
+                            FROM server_function_assignments a
+                            JOIN servers s ON s.registry_id = a.registry_id
+                            WHERE a.function_id = ?
+                            ORDER BY COALESCE(a.confidence, 0) DESC, s.registry_id ASC
+                            LIMIT ? OFFSET ?
+                            """,
+                            (fid, limit, offset),
+                        ).fetchall()
+                        results = [dict(r) for r in rows]
+                        self._send_json(
+                            {
+                                "function_id": fid,
+                                "limit": limit,
+                                "offset": offset,
+                                "total": total,
+                                "has_more": (offset + len(results)) < total,
+                                "count": len(results),
+                                "results": results,
+                            }
+                        )
                         return
 
                     if path == "/api/taxonomy":
