@@ -13,6 +13,7 @@ from mcp_treasure_hunter.classifier import ClassificationStore
 from mcp_treasure_hunter.client import RegistryClient
 from mcp_treasure_hunter.community import CommunityStore
 from mcp_treasure_hunter.discovery import DiscoveryStore
+from mcp_treasure_hunter.functions import FunctionStore
 from mcp_treasure_hunter.collector import resume_collection, start_collection
 from mcp_treasure_hunter.db import InventoryDatabase
 from mcp_treasure_hunter.exporter import export_csv, export_json, export_markdown
@@ -279,6 +280,25 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tx_srv.add_argument("registry_id")
     p_tx_srv.add_argument("--db", default=str(DEFAULT_DB_PATH))
 
+    # functions group (Milestone 03)
+    fn = top_sub.add_parser("functions", help="Universal function classification (what servers do).")
+    fn_sub = fn.add_subparsers(dest="command", required=True)
+
+    p_fn_init = fn_sub.add_parser("init", help="Seed universal function types.")
+    p_fn_init.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_fn_run = fn_sub.add_parser("run", help="Run deterministic function classification rules.")
+    p_fn_run.add_argument("--db", default=str(DEFAULT_DB_PATH))
+    p_fn_run.add_argument("--source-id", default="official")
+    p_fn_run.add_argument("--limit", type=int, default=None)
+
+    p_fn_list = fn_sub.add_parser("list", help="List universal function types with counts.")
+    p_fn_list.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_fn_srv = fn_sub.add_parser("for-server", help="Show function assignments for a server.")
+    p_fn_srv.add_argument("registry_id")
+    p_fn_srv.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
     return parser
 
 
@@ -434,6 +454,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.group == "web":
         serve_web(db_path=args.db, port=args.port, open_browser=not args.no_browser)
         return 0
+
+    if args.group == "functions":
+        with InventoryDatabase(args.db) as db:
+            store = FunctionStore(db)
+            if args.command == "init":
+                print(json.dumps({"functions_seeded": store.seed_defaults()}, indent=2))
+                return 0
+            if args.command == "run":
+                res = store.run_classification(source_id=args.source_id, limit=args.limit)
+                print(json.dumps(res.__dict__, indent=2))
+                return 0
+            if args.command == "list":
+                print(json.dumps(store.list_functions_with_counts(), indent=2))
+                return 0
+            if args.command == "for-server":
+                print(json.dumps(store.for_server(args.registry_id), indent=2))
+                return 0
 
     if args.group == "taxonomy":
         with InventoryDatabase(args.db) as db:

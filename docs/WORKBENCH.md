@@ -7,9 +7,9 @@
 - **Type**: Local-first Official MCP Registry discovery, classification, and research companion (zero runtime dependencies, Python 3.11+ stdlib only)
 
 ## 2. Current Development Status
-- **Latest published beta**: `v0.1.0-beta.2` (prerelease, `ed71e2c`)
-- **Active milestone**: **Milestone 02** (`feat/milestone-02-universal-taxonomy`) — Universal 4-level Area/Domain/Subject/Topic taxonomy
-- **Next milestone**: **Milestone 03** (Function Classification — do not start until Milestone 02 is reviewed/merged)
+- **Latest published beta**: `v0.1.0-beta.3` (prerelease, `62db81a`)
+- **Active milestone**: **Milestone 03** (`feat/milestone-03-function-classification`) — Universal function classification
+- **Next milestone**: **Milestone 04** (Platform and Data Type Classification — do not start until Milestone 03 is reviewed/merged)
 
 ## 3. Where We Left Off
 - All v0.1.0-beta.1 and post-beta UI polish branches are squash-merged into `main` and synced with `origin/main`.
@@ -17,7 +17,7 @@
 
 ## 4. Stable Commit
 - **Branch**: `main`
-- **Commit**: `ed71e2c288a34b7ecc6d46ed7fab69195cb19368` (`v0.1.0-beta.2`)
+- **Commit**: `62db81aecc8fd9a313ddb486fbbb27cb90047532` (`v0.1.0-beta.3`)
 
 ## 5. Implemented Capabilities
 - Resumable, cursor-based Official MCP Registry collector (`inventory collect|resume|status|export|validate`)

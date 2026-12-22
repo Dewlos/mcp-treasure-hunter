@@ -897,6 +897,78 @@ def create_server(
                         self._send_json(profs)
                         return
 
+                    if path == "/api/functions":
+                        has_fn = db.conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='function_types'"
+                        ).fetchone()
+                        if has_fn is None:
+                            self._send_json([])
+                            return
+                        rows = db.conn.execute(
+                            """
+                            SELECT f.function_id, f.display_name, f.description,
+                                   COUNT(DISTINCT a.registry_id) AS server_count
+                            FROM function_types f
+                            LEFT JOIN server_function_assignments a ON a.function_id = f.function_id
+                            GROUP BY f.function_id, f.display_name, f.description
+                            ORDER BY server_count DESC, f.function_id ASC
+                            """
+                        ).fetchall()
+                        self._send_json([dict(r) for r in rows])
+                        return
+
+                    if path.startswith("/api/functions/"):
+                        fid = urllib.parse.unquote(path[len("/api/functions/") :])
+                        if not _CATEGORY_ID_RE.match(fid):
+                            self._send_json({"error": f"Invalid function_id: {fid!r}"}, status=400)
+                            return
+                        limit = _parse_bounded_int(qs.get("limit", ["30"])[0], "limit", minimum=1, maximum=100)
+                        offset = _parse_bounded_int(qs.get("offset", ["0"])[0], "offset", minimum=0)
+                        has_fn = db.conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='function_types'"
+                        ).fetchone()
+                        if has_fn is None:
+                            self._send_json({"error": f"Unknown function_id: {fid}"}, status=404)
+                            return
+                        exists = db.conn.execute(
+                            "SELECT 1 FROM function_types WHERE function_id = ?", (fid,)
+                        ).fetchone()
+                        if exists is None:
+                            self._send_json({"error": f"Unknown function_id: {fid}"}, status=404)
+                            return
+                        total = int(
+                            db.conn.execute(
+                                "SELECT COUNT(DISTINCT registry_id) FROM server_function_assignments WHERE function_id = ?",
+                                (fid,),
+                            ).fetchone()[0]
+                        )
+                        rows = db.conn.execute(
+                            """
+                            SELECT s.registry_id, s.name, s.title, s.description,
+                                   s.registry_status, s.repository_url,
+                                   a.source_id, a.confidence, a.evidence, a.rule_version
+                            FROM server_function_assignments a
+                            JOIN servers s ON s.registry_id = a.registry_id
+                            WHERE a.function_id = ?
+                            ORDER BY COALESCE(a.confidence, 0) DESC, s.registry_id ASC
+                            LIMIT ? OFFSET ?
+                            """,
+                            (fid, limit, offset),
+                        ).fetchall()
+                        results = [dict(r) for r in rows]
+                        self._send_json(
+                            {
+                                "function_id": fid,
+                                "limit": limit,
+                                "offset": offset,
+                                "total": total,
+                                "has_more": (offset + len(results)) < total,
+                                "count": len(results),
+                                "results": results,
+                            }
+                        )
+                        return
+
                     if path == "/api/taxonomy":
                         has_tax = db.conn.execute(
                             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='taxonomy_nodes'"
