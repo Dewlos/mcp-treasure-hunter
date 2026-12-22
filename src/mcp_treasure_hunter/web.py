@@ -8,6 +8,7 @@ and keeps all personal annotations inside the local SQLite database.
 from __future__ import annotations
 
 import json
+import re
 import urllib.parse
 import webbrowser
 from http import HTTPStatus
@@ -93,6 +94,7 @@ INDEX_HTML = r"""<!doctype html>
 </header>
 <nav id="nav-tabs">
   <button data-screen="discover" class="active">Discover</button>
+  <button data-screen="categories">Browse Categories</button>
   <button data-screen="details">Server Details</button>
   <button data-screen="collection">My Collection</button>
   <button data-screen="profiles">Profiles</button>
@@ -112,6 +114,17 @@ INDEX_HTML = r"""<!doctype html>
     </div>
     <div id="discover-heading" class="notice">Choose a profile or search the local MCP registry inventory. Local-only — zero MCP servers are executed.</div>
     <div id="discover-results" class="grid"></div>
+  </section>
+
+  <!-- 1b. Automated Categories (read-only machine-generated suggestions) -->
+  <section id="screen-categories" class="screen">
+    <div class="notice">Machine-generated automated classification suggestions (read-only). Promoting a server adds it to your personal Investigate queue — nothing is marked Reviewed automatically.</div>
+    <div class="toolbar">
+      <label for="category-select" style="font-size:0.85rem;color:var(--muted);">Category:</label>
+      <select id="category-select"></select>
+      <button class="btn primary" id="btn-load-category">Load Candidates</button>
+    </div>
+    <div id="category-results" class="grid"></div>
   </section>
 
   <!-- 2. Server Details -->
@@ -194,6 +207,8 @@ INDEX_HTML = r"""<!doctype html>
 <script>
 let currentProfile = '';
 let currentServerId = '';
+let currentScreen = 'discover';
+let lastDiscoverMode = 'explore';
 
 function showToast(msg) {
   const el = document.getElementById('toast');
@@ -222,9 +237,11 @@ function el(tag, attrs, ...children) {
 }
 
 function switchScreen(name) {
+  currentScreen = name;
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.screen === name));
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === 'screen-' + name));
   if (name === 'collection') loadCollection();
+  if (name === 'categories') initCategories();
   if (name === 'profiles') renderActiveProfile();
 }
 
@@ -246,6 +263,27 @@ async function init() {
   await loadExplore('');
 }
 
+function preferredProfileId(profiles) {
+  const active = profiles.find(p => (p.interest_count || (p.interests || []).length) > 0 || (p.annotation_count || 0) > 0);
+  return active ? active.profile_id : (profiles[0] ? profiles[0].profile_id : '');
+}
+
+async function onProfileChanged() {
+  renderActiveProfile();
+  // Clear stale results from previous profile immediately
+  if (currentScreen === 'collection') {
+    document.getElementById('collection-results').innerHTML = '';
+    await loadCollection();
+  } else if (currentScreen === 'discover') {
+    document.getElementById('discover-results').innerHTML = '';
+    if (lastDiscoverMode === 'gems') await loadGems();
+    else if (lastDiscoverMode === 'surprise') await loadSurprise();
+    else await loadExplore(document.getElementById('explore-query').value.trim());
+  } else if (currentScreen === 'details' && currentServerId) {
+    await openDetails(currentServerId);
+  }
+}
+
 async function refreshProfiles(selectId) {
   const profiles = await api('/api/profiles');
   const sel = document.getElementById('profile-select');
@@ -255,12 +293,51 @@ async function refreshProfiles(selectId) {
     sel.appendChild(opt);
   }
   if (profiles.length > 0) {
-    currentProfile = selectId || (profiles.some(p => p.profile_id === currentProfile) ? currentProfile : profiles[0].profile_id);
+    currentProfile = selectId || (profiles.some(p => p.profile_id === currentProfile) ? currentProfile : preferredProfileId(profiles));
     sel.value = currentProfile;
   }
-  sel.onchange = () => { currentProfile = sel.value; renderActiveProfile(); };
+  sel.onchange = () => { currentProfile = sel.value; onProfileChanged(); };
   window._profiles = profiles;
   renderActiveProfile();
+}
+
+let categoriesLoaded = false;
+async function initCategories() {
+  const sel = document.getElementById('category-select');
+  if (!categoriesLoaded) {
+    const cats = await api('/api/categories');
+    sel.innerHTML = '';
+    for (const c of cats) {
+      sel.appendChild(el('option', { value: c.category_id }, c.display_name + ' (' + c.server_count.toLocaleString() + ')'));
+    }
+    categoriesLoaded = true;
+  }
+  await loadCategory();
+}
+
+async function loadCategory() {
+  const cid = document.getElementById('category-select').value;
+  if (!cid) return;
+  const data = await api('/api/categories/' + encodeURIComponent(cid) + '?profile=' + encodeURIComponent(currentProfile) + '&limit=30');
+  const container = document.getElementById('category-results');
+  container.innerHTML = '';
+  if (!data.results || !data.results.length) {
+    container.appendChild(el('div', { class: 'panel' }, 'No automated candidates found for this category.'));
+    return;
+  }
+  for (const item of data.results) {
+    const card = el('div', { class: 'card' });
+    card.appendChild(el('h3', null, item.title || item.registry_id));
+    card.appendChild(el('div', { class: 'meta' }, item.registry_id + ' • Automated suggestion • Confidence: ' + (item.confidence == null ? 'n/a' : item.confidence)));
+    card.appendChild(el('p', null, item.description || '(No description provided)'));
+    if (item.evidence) card.appendChild(el('div', { class: 'meta' }, 'Rule hit: ' + item.evidence));
+    const actions = el('div', { class: 'actions' },
+      el('button', { class: 'btn small', onclick: () => openDetails(item.registry_id) }, 'Details'),
+      el('button', { class: 'btn small primary', onclick: () => quickLabel(item.registry_id, 'investigate') }, 'Add to Investigate'),
+    );
+    card.appendChild(actions);
+    container.appendChild(card);
+  }
 }
 
 function renderActiveProfile() {
@@ -313,12 +390,14 @@ async function quickLabel(rid, label) {
 }
 
 async function loadGems() {
+  lastDiscoverMode = 'gems';
   const data = await api('/api/discover/gems?profile=' + encodeURIComponent(currentProfile) + '&limit=24');
   document.getElementById('discover-heading').textContent = 'Find My Gems — ' + data.count + ' match(es) for profile "' + currentProfile + '".';
   renderCards(document.getElementById('discover-results'), data.results);
 }
 
 async function loadSurprise() {
+  lastDiscoverMode = 'surprise';
   const outside = document.getElementById('chk-outside').checked ? '1' : '0';
   const seed = String(Date.now());
   const data = await api('/api/discover/surprise?profile=' + encodeURIComponent(currentProfile) + '&limit=12&seed=' + seed + '&outside=' + outside);
@@ -327,6 +406,7 @@ async function loadSurprise() {
 }
 
 async function loadExplore(query) {
+  lastDiscoverMode = 'explore';
   const data = await api('/api/discover/explore?profile=' + encodeURIComponent(currentProfile) + '&limit=24&query=' + encodeURIComponent(query));
   document.getElementById('discover-heading').textContent = query ? ('Search "' + query + '" — ' + data.count + ' result(s).') : ('Explore Everything — showing ' + data.count + ' server(s).');
   renderCards(document.getElementById('discover-results'), data.results);
@@ -441,6 +521,8 @@ document.getElementById('btn-surprise').onclick = loadSurprise;
 document.getElementById('btn-explore').onclick = () => loadExplore(document.getElementById('explore-query').value.trim());
 document.getElementById('explore-query').onkeydown = (e) => { if (e.key === 'Enter') loadExplore(e.target.value.trim()); };
 document.getElementById('btn-load-collection').onclick = loadCollection;
+document.getElementById('btn-load-category').onclick = loadCategory;
+document.getElementById('category-select').onchange = loadCategory;
 
 document.getElementById('btn-create-profile').onclick = async () => {
   const pid = document.getElementById('new-profile-id').value.trim();
@@ -491,6 +573,19 @@ init().catch(err => showToast('Error: ' + err.message));
 
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_CATEGORY_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+def _parse_bounded_int(raw: str, name: str, minimum: int, maximum: int | None = None) -> int:
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"Invalid integer for {name}: {raw!r}") from exc
+    if value < minimum:
+        raise ValueError(f"{name} must be >= {minimum}")
+    if maximum is not None and value > maximum:
+        raise ValueError(f"{name} must be <= {maximum}")
+    return value
 
 
 def is_safe_external_url(url: str | None) -> bool:
@@ -566,6 +661,10 @@ def create_server(
             path = parsed.path
             qs = urllib.parse.parse_qs(parsed.query)
 
+            if not _is_loopback_host_header(self.headers.get("Host")):
+                self._send_json({"error": "Forbidden: non-loopback Host header"}, status=403)
+                return
+
             if path == "/" or path == "/index.html":
                 raw = INDEX_HTML.encode("utf-8")
                 self.send_response(HTTPStatus.OK)
@@ -588,7 +687,105 @@ def create_server(
 
                     if path == "/api/profiles":
                         store = PlatformStore(db)
-                        self._send_json(store.list_profiles())
+                        profs = store.list_profiles()
+                        for p in profs:
+                            p["interest_count"] = len(p.get("interests") or [])
+                            p["annotation_count"] = int(
+                                db.conn.execute(
+                                    "SELECT COUNT(*) FROM server_annotations WHERE profile_id = ? AND review_status = 'active'",
+                                    (p["profile_id"],),
+                                ).fetchone()[0]
+                            )
+                        self._send_json(profs)
+                        return
+
+                    if path == "/api/categories":
+                        has_cats = db.conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='categories'"
+                        ).fetchone()
+                        if has_cats is None:
+                            self._send_json([])
+                            return
+                        rows = db.conn.execute(
+                            """
+                            SELECT c.category_id, c.display_name, c.description,
+                                   COUNT(DISTINCT a.registry_id) AS server_count
+                            FROM categories c
+                            LEFT JOIN automated_classifications a ON a.category_id = c.category_id
+                            GROUP BY c.category_id, c.display_name, c.description
+                            ORDER BY server_count DESC, c.category_id ASC
+                            """
+                        ).fetchall()
+                        self._send_json([dict(r) for r in rows])
+                        return
+
+                    if path.startswith("/api/categories/"):
+                        cid = urllib.parse.unquote(path[len("/api/categories/") :])
+                        if not _CATEGORY_ID_RE.match(cid):
+                            self._send_json({"error": f"Invalid category_id: {cid!r}"}, status=400)
+                            return
+                        limit = _parse_bounded_int(qs.get("limit", ["30"])[0], "limit", minimum=1, maximum=100)
+                        offset = _parse_bounded_int(qs.get("offset", ["0"])[0], "offset", minimum=0)
+                        has_cats = db.conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='categories'"
+                        ).fetchone()
+                        if has_cats is not None:
+                            cat_exists = db.conn.execute(
+                                "SELECT 1 FROM categories WHERE category_id = ?", (cid,)
+                            ).fetchone()
+                            if cat_exists is None:
+                                self._send_json({"error": f"Unknown category: {cid}"}, status=404)
+                                return
+                        has_ac = db.conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='automated_classifications'"
+                        ).fetchone()
+                        if has_ac is None:
+                            self._send_json(
+                                {
+                                    "category_id": cid,
+                                    "limit": limit,
+                                    "offset": offset,
+                                    "total": 0,
+                                    "has_more": False,
+                                    "count": 0,
+                                    "results": [],
+                                }
+                            )
+                            return
+                        total = int(
+                            db.conn.execute(
+                                "SELECT COUNT(*) FROM automated_classifications WHERE category_id = ?",
+                                (cid,),
+                            ).fetchone()[0]
+                        )
+                        rows = db.conn.execute(
+                            """
+                            SELECT s.registry_id, s.name, s.title, s.description,
+                                   s.registry_status, s.repository_url,
+                                   a.confidence, a.evidence, a.source_name
+                            FROM automated_classifications a
+                            JOIN servers s ON s.registry_id = a.registry_id
+                            WHERE a.category_id = ?
+                            ORDER BY COALESCE(a.confidence, 0) DESC, s.registry_id ASC
+                            LIMIT ? OFFSET ?
+                            """,
+                            (cid, limit, offset),
+                        ).fetchall()
+                        results = [
+                            {**dict(r), "classification_type": "automated_suggestion"}
+                            for r in rows
+                        ]
+                        self._send_json(
+                            {
+                                "category_id": cid,
+                                "limit": limit,
+                                "offset": offset,
+                                "total": total,
+                                "has_more": (offset + len(results)) < total,
+                                "count": len(results),
+                                "results": results,
+                            }
+                        )
                         return
 
                     if path == "/api/discover/gems":

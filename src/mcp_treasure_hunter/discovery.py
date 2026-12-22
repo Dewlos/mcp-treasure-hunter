@@ -18,6 +18,14 @@ _STOPWORDS = frozenset(
 )
 
 
+_BRACKET_PREFIX_RE = re.compile(r"\[[^\]]*\]")
+
+
+def _strip_metadata_prefixes(value: str) -> str:
+    """Remove bracketed metadata tags such as `[Restored taxonomy category]` or `[New interest]`."""
+    return _BRACKET_PREFIX_RE.sub(" ", value)
+
+
 def _tokens(value: str) -> set[str]:
     return {
         w
@@ -157,7 +165,10 @@ class DiscoveryStore:
             raise ValueError("limit must be between 1 and 100")
 
         interests = [
-            (i["display_name"], _tokens(i["display_name"] + " " + i["description"]))
+            (
+                i["display_name"],
+                _tokens(i["display_name"] + " " + _strip_metadata_prefixes(i["description"])),
+            )
             for i in profile["interests"]
         ]
         interests = [(name, toks) for name, toks in interests if toks]
@@ -285,7 +296,7 @@ class DiscoveryStore:
         interest_tokens = {
             t
             for i in profile["interests"]
-            for t in _tokens(i["display_name"] + " " + i["description"])
+            for t in _tokens(i["display_name"] + " " + _strip_metadata_prefixes(i["description"]))
         }
         overfetch = min(limit * 10, 500)
         picked = heapq.nsmallest(

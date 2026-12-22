@@ -77,3 +77,28 @@ def test_fts5_gems_namespace_diversity_and_notes_untouched(tmp_path: Path):
             a["label_id"] == "favourite"
             for a in store.platform.get_annotations("io.other/four", "p")
         )
+
+
+def test_gems_ignores_bracketed_metadata_prefixes(tmp_path: Path):
+    with InventoryDatabase(tmp_path / "test.db") as db:
+        _add(db, "io.unrelated/cat", "E-commerce product category manager with zero interest overlap")
+        _add(db, "io.real/pokemon", "Pokedex stats and Pokemon TCG lookup")
+        store = DiscoveryStore(db)
+        store.platform.create_profile("tyler", "Tyler")
+        store.platform.add_interest(
+            "tyler",
+            "pokemon",
+            "Pokemon",
+            "[Restored taxonomy category] Pokemon data and Pokedex.",
+        )
+        store.platform.add_interest(
+            "tyler",
+            "cad-robotics",
+            "CAD and Robotics",
+            "[New interest] Parametric 3D CAD and MuJoCo simulation.",
+        )
+        gems = store.gems("tyler", limit=10)
+        ids = [g["registry_id"] for g in gems]
+        assert ids == ["io.real/pokemon"]
+        assert "category" not in gems[0]["matched_terms"]
+        assert "interest" not in gems[0]["matched_terms"]
