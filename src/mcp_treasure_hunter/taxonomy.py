@@ -268,6 +268,15 @@ class TaxonomyStore:
                             prev = matched.get(anc)
                             if prev is None or conf > prev[0]:
                                 matched[anc] = (conf, ev if anc == tid else f"inherited:{tid}:{m.group(0)}")
+                # Remove previous assignments for this (source_id, registry_id, rule_version)
+                # so metadata changes or newly unmatched servers never leave stale rows behind.
+                self.conn.execute(
+                    """
+                    DELETE FROM server_taxonomy_assignments
+                    WHERE source_id = ? AND registry_id = ? AND rule_version = ?
+                    """,
+                    (source_id, s["registry_id"], rule_version),
+                )
                 if matched:
                     classified_servers += 1
                     for tid, (conf, ev) in matched.items():
@@ -277,10 +286,6 @@ class TaxonomyStore:
                                 source_id, registry_id, taxonomy_id, rule_version,
                                 confidence, evidence, assigned_at
                             ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                            ON CONFLICT(source_id, registry_id, taxonomy_id, rule_version) DO UPDATE SET
-                                confidence = excluded.confidence,
-                                evidence = excluded.evidence,
-                                assigned_at = excluded.assigned_at
                             """,
                             (source_id, s["registry_id"], tid, rule_version, conf, ev, ts),
                         )

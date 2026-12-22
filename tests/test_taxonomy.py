@@ -74,6 +74,25 @@ def test_taxonomy_hierarchy_and_deterministic_assignment_and_unresolved(tmp_path
         pstore.set_exclusive_selection("io.example/mystery", "u1", "label", "gem")
         assert store.for_server("io.example/mystery") == []
 
+        # Updating server metadata removes stale taxonomy classifications
+        with db.conn:
+            db.conn.execute(
+                "UPDATE servers SET name = 'io.example/sql-helper', description = 'SQLite query helper.' WHERE registry_id = 'io.example/godot-helper'"
+            )
+        store.run_classification(source_id="official")
+        updated_paths = {r["taxonomy_id"] for r in store.for_server("io.example/godot-helper")}
+        assert "arts-and-culture.games-and-entertainment.game-dev.godot" not in updated_paths
+        assert "technology.data-and-databases.sql" in updated_paths
+
+        # Changing metadata to match no rules clears all stale classifications
+        with db.conn:
+            db.conn.execute(
+                "UPDATE servers SET name = 'io.example/plain', description = 'Zzqvux nothing matches.' WHERE registry_id = 'io.example/godot-helper'"
+            )
+        s_clear = store.run_classification(source_id="official")
+        assert s_clear.unresolved_servers == 2
+        assert store.for_server("io.example/godot-helper") == []
+
 
 def test_taxonomy_read_only_web_api(tmp_path: Path) -> None:
     db_path = tmp_path / "taxweb.db"
@@ -86,6 +105,11 @@ def test_taxonomy_read_only_web_api(tmp_path: Path) -> None:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
+        with urllib.request.urlopen(base + "/", timeout=5) as r:
+            html = r.read().decode("utf-8")
+        for token in ("Universal Library", 'id="tax-area"', 'id="tax-domain"', 'id="tax-subject"', 'id="tax-topic"'):
+            assert token in html
+
         with urllib.request.urlopen(base + "/api/taxonomy", timeout=5) as r:
             nodes = json.loads(r.read().decode("utf-8"))
         assert len(nodes) == len(DEFAULT_TAXONOMY_NODES)
