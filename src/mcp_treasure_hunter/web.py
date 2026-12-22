@@ -124,12 +124,13 @@ INDEX_HTML = r"""<!doctype html>
 
   <!-- 1a. Universal Library (hierarchical Area -> Domain -> Subject -> Topic browser) -->
   <section id="screen-library" class="screen">
-    <div class="notice">Universal library taxonomy (independent of personal interests, labels, and tags). Browse Area → Domain → Subject → Topic.</div>
+    <div class="notice">Universal library taxonomy &amp; functions (independent of personal interests, labels, and tags). Browse Area → Domain → Subject → Topic or filter by Function.</div>
     <div class="toolbar">
       <select id="tax-area" aria-label="Area"></select>
       <select id="tax-domain" aria-label="Domain"></select>
       <select id="tax-subject" aria-label="Subject"></select>
       <select id="tax-topic" aria-label="Topic"></select>
+      <select id="fn-select" aria-label="Function"></select>
       <button class="btn primary" id="btn-load-taxonomy">Browse</button>
     </div>
     <div id="tax-breadcrumb" class="meta" style="margin-bottom:0.75rem;"></div>
@@ -329,6 +330,7 @@ async function refreshProfiles(selectId) {
 }
 
 let taxonomyNodes = [];
+let functionNodes = [];
 let taxOffset = 0;
 const TAX_LIMIT = 30;
 
@@ -370,14 +372,22 @@ function updateTaxChildren(changedLevel) {
 async function initTaxonomyBrowser() {
   if (!taxonomyNodes.length) {
     taxonomyNodes = await api('/api/taxonomy');
+    functionNodes = await api('/api/functions');
     fillTaxSelect(document.getElementById('tax-area'), taxonomyNodes.filter(n => n.level === 'area'), 'Select area');
     fillTaxSelect(document.getElementById('tax-domain'), [], 'All domains');
     fillTaxSelect(document.getElementById('tax-subject'), [], 'All subjects');
     fillTaxSelect(document.getElementById('tax-topic'), [], 'All topics');
-    document.getElementById('tax-area').onchange = () => updateTaxChildren('area');
-    document.getElementById('tax-domain').onchange = () => updateTaxChildren('domain');
-    document.getElementById('tax-subject').onchange = () => updateTaxChildren('subject');
-    document.getElementById('tax-topic').onchange = () => { taxOffset = 0; loadTaxonomyResults(); };
+    const fnSel = document.getElementById('fn-select');
+    fnSel.innerHTML = '';
+    fnSel.appendChild(el('option', { value: '' }, 'All functions'));
+    for (const f of functionNodes) {
+      fnSel.appendChild(el('option', { value: f.function_id }, f.display_name + ' (' + f.server_count.toLocaleString() + ')'));
+    }
+    document.getElementById('tax-area').onchange = () => { fnSel.value = ''; updateTaxChildren('area'); };
+    document.getElementById('tax-domain').onchange = () => { fnSel.value = ''; updateTaxChildren('domain'); };
+    document.getElementById('tax-subject').onchange = () => { fnSel.value = ''; updateTaxChildren('subject'); };
+    document.getElementById('tax-topic').onchange = () => { fnSel.value = ''; taxOffset = 0; loadTaxonomyResults(); };
+    fnSel.onchange = () => { taxOffset = 0; loadTaxonomyResults(); };
     document.getElementById('btn-load-taxonomy').onclick = () => { taxOffset = 0; loadTaxonomyResults(); };
     document.getElementById('btn-tax-prev').onclick = () => { taxOffset = Math.max(0, taxOffset - TAX_LIMIT); loadTaxonomyResults(); };
     document.getElementById('btn-tax-next').onclick = () => { taxOffset += TAX_LIMIT; loadTaxonomyResults(); };
@@ -386,18 +396,22 @@ async function initTaxonomyBrowser() {
 }
 
 async function loadTaxonomyResults() {
-  const tid = selectedTaxId();
+  const fnId = document.getElementById('fn-select').value;
+  const tid = fnId ? '' : selectedTaxId();
   const bc = document.getElementById('tax-breadcrumb');
   const container = document.getElementById('tax-results');
   const pageInfo = document.getElementById('tax-page-info');
-  if (!tid) {
-    bc.textContent = 'Select an Area, Domain, Subject, or Topic above to browse universal classifications.';
+  if (!fnId && !tid) {
+    bc.textContent = 'Select an Area, Domain, Subject, Topic, or Function above to browse universal classifications.';
     container.innerHTML = '';
     pageInfo.textContent = '';
     return;
   }
-  bc.textContent = 'Path: ' + tid.replaceAll('.', ' → ');
-  const data = await api('/api/taxonomy/' + encodeURIComponent(tid) + '?limit=' + TAX_LIMIT + '&offset=' + taxOffset);
+  const url = fnId
+    ? ('/api/functions/' + encodeURIComponent(fnId) + '?limit=' + TAX_LIMIT + '&offset=' + taxOffset)
+    : ('/api/taxonomy/' + encodeURIComponent(tid) + '?limit=' + TAX_LIMIT + '&offset=' + taxOffset);
+  bc.textContent = fnId ? ('Function: ' + fnId) : ('Path: ' + tid.replaceAll('.', ' → '));
+  const data = await api(url);
   container.innerHTML = '';
   if (!data.results || !data.results.length) {
     container.appendChild(el('div', { class: 'panel' }, 'No servers currently classified under this node.'));

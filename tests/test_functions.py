@@ -76,6 +76,10 @@ def test_functions_read_only_web_api(tmp_path: Path) -> None:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
+        with urllib.request.urlopen(base + "/", timeout=5) as r:
+            html = r.read().decode("utf-8")
+        assert 'id="fn-select"' in html
+
         with urllib.request.urlopen(base + "/api/functions", timeout=5) as r:
             items = json.loads(r.read().decode("utf-8"))
         assert len(items) == len(DEFAULT_FUNCTIONS)
