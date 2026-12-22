@@ -18,6 +18,7 @@ from mcp_treasure_hunter.db import InventoryDatabase
 from mcp_treasure_hunter.exporter import export_csv, export_json, export_markdown
 from mcp_treasure_hunter.profiles import PlatformStore, VALID_ANNOTATION_SOURCES, get_exclusive_group
 from mcp_treasure_hunter.reports import REPORT_TYPES, ReportEngine
+from mcp_treasure_hunter.taxonomy import TaxonomyStore
 from mcp_treasure_hunter.web import serve as serve_web
 
 DEFAULT_DB_PATH = Path("data") / "inventory.db"
@@ -259,6 +260,25 @@ def _build_parser() -> argparse.ArgumentParser:
     p_web.add_argument("--port", type=int, default=8765)
     p_web.add_argument("--no-browser", action="store_true")
 
+    # taxonomy group (Milestone 02)
+    tax = top_sub.add_parser("taxonomy", help="Universal Area/Domain/Subject/Topic taxonomy.")
+    tax_sub = tax.add_subparsers(dest="command", required=True)
+
+    p_tx_init = tax_sub.add_parser("init", help="Seed universal taxonomy nodes.")
+    p_tx_init.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_tx_run = tax_sub.add_parser("run", help="Run deterministic universal taxonomy rules.")
+    p_tx_run.add_argument("--db", default=str(DEFAULT_DB_PATH))
+    p_tx_run.add_argument("--source-id", default="official")
+    p_tx_run.add_argument("--limit", type=int, default=None)
+
+    p_tx_tree = tax_sub.add_parser("tree", help="List universal taxonomy nodes with counts.")
+    p_tx_tree.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_tx_srv = tax_sub.add_parser("for-server", help="Show universal taxonomy assignments for a server.")
+    p_tx_srv.add_argument("registry_id")
+    p_tx_srv.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
     return parser
 
 
@@ -414,6 +434,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.group == "web":
         serve_web(db_path=args.db, port=args.port, open_browser=not args.no_browser)
         return 0
+
+    if args.group == "taxonomy":
+        with InventoryDatabase(args.db) as db:
+            store = TaxonomyStore(db)
+            if args.command == "init":
+                count = store.seed_defaults()
+                print(json.dumps({"nodes_seeded": count}, indent=2))
+                return 0
+            if args.command == "run":
+                res = store.run_classification(source_id=args.source_id, limit=args.limit)
+                print(json.dumps(res.__dict__, indent=2))
+                return 0
+            if args.command == "tree":
+                print(json.dumps(store.list_nodes_with_counts(), indent=2))
+                return 0
+            if args.command == "for-server":
+                print(json.dumps(store.for_server(args.registry_id), indent=2))
+                return 0
 
     if args.group == "discover":
         with InventoryDatabase(args.db) as db:

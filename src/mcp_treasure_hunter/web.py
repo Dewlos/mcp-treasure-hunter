@@ -99,6 +99,7 @@ INDEX_HTML = r"""<!doctype html>
 </header>
 <nav id="nav-tabs">
   <button data-screen="discover" class="active">Discover</button>
+  <button data-screen="library">Universal Library</button>
   <button data-screen="categories">Browse Categories</button>
   <button data-screen="details">Server Details</button>
   <button data-screen="collection">My Collection</button>
@@ -119,6 +120,25 @@ INDEX_HTML = r"""<!doctype html>
     </div>
     <div id="discover-heading" class="notice">Choose a profile or search the local MCP registry inventory. Local-only — zero MCP servers are executed.</div>
     <div id="discover-results" class="grid"></div>
+  </section>
+
+  <!-- 1a. Universal Library (hierarchical Area -> Domain -> Subject -> Topic browser) -->
+  <section id="screen-library" class="screen">
+    <div class="notice">Universal library taxonomy (independent of personal interests, labels, and tags). Browse Area → Domain → Subject → Topic.</div>
+    <div class="toolbar">
+      <select id="tax-area" aria-label="Area"></select>
+      <select id="tax-domain" aria-label="Domain"></select>
+      <select id="tax-subject" aria-label="Subject"></select>
+      <select id="tax-topic" aria-label="Topic"></select>
+      <button class="btn primary" id="btn-load-taxonomy">Browse</button>
+    </div>
+    <div id="tax-breadcrumb" class="meta" style="margin-bottom:0.75rem;"></div>
+    <div id="tax-results" class="grid"></div>
+    <div class="toolbar" style="margin-top:0.75rem;">
+      <button class="btn small" id="btn-tax-prev">Previous</button>
+      <span id="tax-page-info" class="meta"></span>
+      <button class="btn small" id="btn-tax-next">Next</button>
+    </div>
   </section>
 
   <!-- 1b. Automated Categories (read-only machine-generated suggestions) -->
@@ -247,6 +267,7 @@ function switchScreen(name) {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.screen === name));
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === 'screen-' + name));
   if (name === 'collection') loadCollection();
+  if (name === 'library') initTaxonomyBrowser();
   if (name === 'categories') initCategories();
   if (name === 'profiles') renderActiveProfile();
 }
@@ -305,6 +326,97 @@ async function refreshProfiles(selectId) {
   sel.onchange = () => { currentProfile = sel.value; onProfileChanged(); };
   window._profiles = profiles;
   renderActiveProfile();
+}
+
+let taxonomyNodes = [];
+let taxOffset = 0;
+const TAX_LIMIT = 30;
+
+function fillTaxSelect(sel, nodes, placeholder) {
+  sel.innerHTML = '';
+  sel.appendChild(el('option', { value: '' }, placeholder));
+  for (const n of nodes) {
+    sel.appendChild(el('option', { value: n.taxonomy_id }, n.display_name + ' (' + n.server_count.toLocaleString() + ')'));
+  }
+}
+
+function selectedTaxId() {
+  return document.getElementById('tax-topic').value
+    || document.getElementById('tax-subject').value
+    || document.getElementById('tax-domain').value
+    || document.getElementById('tax-area').value
+    || '';
+}
+
+function updateTaxChildren(changedLevel) {
+  const areaVal = document.getElementById('tax-area').value;
+  const domSel = document.getElementById('tax-domain');
+  const subSel = document.getElementById('tax-subject');
+  const topSel = document.getElementById('tax-topic');
+  if (changedLevel === 'area') {
+    fillTaxSelect(domSel, taxonomyNodes.filter(n => n.level === 'domain' && n.parent_id === areaVal), 'All domains');
+    fillTaxSelect(subSel, [], 'All subjects');
+    fillTaxSelect(topSel, [], 'All topics');
+  } else if (changedLevel === 'domain') {
+    fillTaxSelect(subSel, taxonomyNodes.filter(n => n.level === 'subject' && n.parent_id === domSel.value), 'All subjects');
+    fillTaxSelect(topSel, [], 'All topics');
+  } else if (changedLevel === 'subject') {
+    fillTaxSelect(topSel, taxonomyNodes.filter(n => n.level === 'topic' && n.parent_id === subSel.value), 'All topics');
+  }
+  taxOffset = 0;
+  loadTaxonomyResults();
+}
+
+async function initTaxonomyBrowser() {
+  if (!taxonomyNodes.length) {
+    taxonomyNodes = await api('/api/taxonomy');
+    fillTaxSelect(document.getElementById('tax-area'), taxonomyNodes.filter(n => n.level === 'area'), 'Select area');
+    fillTaxSelect(document.getElementById('tax-domain'), [], 'All domains');
+    fillTaxSelect(document.getElementById('tax-subject'), [], 'All subjects');
+    fillTaxSelect(document.getElementById('tax-topic'), [], 'All topics');
+    document.getElementById('tax-area').onchange = () => updateTaxChildren('area');
+    document.getElementById('tax-domain').onchange = () => updateTaxChildren('domain');
+    document.getElementById('tax-subject').onchange = () => updateTaxChildren('subject');
+    document.getElementById('tax-topic').onchange = () => { taxOffset = 0; loadTaxonomyResults(); };
+    document.getElementById('btn-load-taxonomy').onclick = () => { taxOffset = 0; loadTaxonomyResults(); };
+    document.getElementById('btn-tax-prev').onclick = () => { taxOffset = Math.max(0, taxOffset - TAX_LIMIT); loadTaxonomyResults(); };
+    document.getElementById('btn-tax-next').onclick = () => { taxOffset += TAX_LIMIT; loadTaxonomyResults(); };
+  }
+  await loadTaxonomyResults();
+}
+
+async function loadTaxonomyResults() {
+  const tid = selectedTaxId();
+  const bc = document.getElementById('tax-breadcrumb');
+  const container = document.getElementById('tax-results');
+  const pageInfo = document.getElementById('tax-page-info');
+  if (!tid) {
+    bc.textContent = 'Select an Area, Domain, Subject, or Topic above to browse universal classifications.';
+    container.innerHTML = '';
+    pageInfo.textContent = '';
+    return;
+  }
+  bc.textContent = 'Path: ' + tid.replaceAll('.', ' → ');
+  const data = await api('/api/taxonomy/' + encodeURIComponent(tid) + '?limit=' + TAX_LIMIT + '&offset=' + taxOffset);
+  container.innerHTML = '';
+  if (!data.results || !data.results.length) {
+    container.appendChild(el('div', { class: 'panel' }, 'No servers currently classified under this node.'));
+  } else {
+    for (const item of data.results) {
+      const card = el('div', { class: 'card' });
+      card.appendChild(el('h3', null, item.title || item.registry_id));
+      card.appendChild(el('div', { class: 'meta' }, item.registry_id + ' • Source: ' + item.source_id + ' • Confidence: ' + (item.confidence == null ? 'n/a' : item.confidence)));
+      card.appendChild(el('p', null, item.description || '(No description provided)'));
+      if (item.evidence) card.appendChild(el('div', { class: 'meta' }, 'Evidence: ' + item.evidence));
+      card.appendChild(el('div', { class: 'actions' },
+        el('button', { class: 'btn small', onclick: () => openDetails(item.registry_id) }, 'Details')
+      ));
+      container.appendChild(card);
+    }
+  }
+  pageInfo.textContent = data.total ? ((data.offset + 1) + '–' + (data.offset + data.count) + ' of ' + data.total) : '0 results';
+  document.getElementById('btn-tax-prev').disabled = data.offset <= 0;
+  document.getElementById('btn-tax-next').disabled = !data.has_more;
 }
 
 let categoriesLoaded = false;
@@ -659,6 +771,7 @@ init().catch(err => showToast('Error: ' + err.message));
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _CATEGORY_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_TAXONOMY_ID_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,127}$")
 
 
 def _parse_bounded_int(raw: str, name: str, minimum: int, maximum: int | None = None) -> int:
@@ -782,6 +895,78 @@ def create_server(
                                 ).fetchone()[0]
                             )
                         self._send_json(profs)
+                        return
+
+                    if path == "/api/taxonomy":
+                        has_tax = db.conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='taxonomy_nodes'"
+                        ).fetchone()
+                        if has_tax is None:
+                            self._send_json([])
+                            return
+                        rows = db.conn.execute(
+                            """
+                            SELECT n.taxonomy_id, n.level, n.parent_id, n.display_name, n.description,
+                                   COUNT(DISTINCT a.registry_id) AS server_count
+                            FROM taxonomy_nodes n
+                            LEFT JOIN server_taxonomy_assignments a ON a.taxonomy_id = n.taxonomy_id
+                            GROUP BY n.taxonomy_id, n.level, n.parent_id, n.display_name, n.description
+                            ORDER BY n.taxonomy_id ASC
+                            """
+                        ).fetchall()
+                        self._send_json([dict(r) for r in rows])
+                        return
+
+                    if path.startswith("/api/taxonomy/"):
+                        tid = urllib.parse.unquote(path[len("/api/taxonomy/") :])
+                        if not _TAXONOMY_ID_RE.match(tid) or ".." in tid:
+                            self._send_json({"error": f"Invalid taxonomy_id: {tid!r}"}, status=400)
+                            return
+                        limit = _parse_bounded_int(qs.get("limit", ["30"])[0], "limit", minimum=1, maximum=100)
+                        offset = _parse_bounded_int(qs.get("offset", ["0"])[0], "offset", minimum=0)
+                        has_tax = db.conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='taxonomy_nodes'"
+                        ).fetchone()
+                        if has_tax is None:
+                            self._send_json({"error": f"Unknown taxonomy_id: {tid}"}, status=404)
+                            return
+                        exists = db.conn.execute(
+                            "SELECT 1 FROM taxonomy_nodes WHERE taxonomy_id = ?", (tid,)
+                        ).fetchone()
+                        if exists is None:
+                            self._send_json({"error": f"Unknown taxonomy_id: {tid}"}, status=404)
+                            return
+                        total = int(
+                            db.conn.execute(
+                                "SELECT COUNT(DISTINCT registry_id) FROM server_taxonomy_assignments WHERE taxonomy_id = ?",
+                                (tid,),
+                            ).fetchone()[0]
+                        )
+                        rows = db.conn.execute(
+                            """
+                            SELECT s.registry_id, s.name, s.title, s.description,
+                                   s.registry_status, s.repository_url,
+                                   a.source_id, a.confidence, a.evidence, a.rule_version
+                            FROM server_taxonomy_assignments a
+                            JOIN servers s ON s.registry_id = a.registry_id
+                            WHERE a.taxonomy_id = ?
+                            ORDER BY COALESCE(a.confidence, 0) DESC, s.registry_id ASC
+                            LIMIT ? OFFSET ?
+                            """,
+                            (tid, limit, offset),
+                        ).fetchall()
+                        results = [dict(r) for r in rows]
+                        self._send_json(
+                            {
+                                "taxonomy_id": tid,
+                                "limit": limit,
+                                "offset": offset,
+                                "total": total,
+                                "has_more": (offset + len(results)) < total,
+                                "count": len(results),
+                                "results": results,
+                            }
+                        )
                         return
 
                     if path == "/api/categories":
