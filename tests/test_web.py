@@ -257,3 +257,89 @@ def test_profile_counts_switching_and_readonly_category_browser(tmp_path: Path) 
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_get_host_validation_and_category_pagination_and_errors(tmp_path: Path) -> None:
+    import urllib.error
+    import urllib.parse
+    from mcp_treasure_hunter.classifier import ClassificationStore
+
+    db_path = tmp_path / "pag.db"
+    with InventoryDatabase(db_path) as db:
+        db.create_run("r1", api_version="v0.1", base_url="https://example.test", page_limit=10)
+        recs = [
+            parse_server_envelope(
+                {
+                    "server": {"name": f"io.example/poke-{i}", "description": "Pokemon TCG card data.", "version": "1.0.0"},
+                    "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active", "isLatest": True}},
+                },
+                api_version="v0.1",
+            )
+            for i in (1, 2)
+        ]
+        db.commit_page("r1", 1, None, None, recs, [])
+        ClassificationStore(db).run_deterministic()
+
+    server = create_server(db_path=db_path, host="127.0.0.1", port=0)
+    port = server.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        # 1. Non-loopback GET Host header rejected with 403 on both / and /api/status
+        for target_path in ("/", "/api/status"):
+            req = urllib.request.Request(base + target_path, headers={"Host": "evil.example"})
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                urllib.request.urlopen(req, timeout=5)
+            assert exc.value.code == 403
+
+        # 2. Non-loopback POST Host header still rejected with 403
+        req_post = urllib.request.Request(
+            base + "/api/profiles",
+            data=json.dumps({"profile_id": "bad", "display_name": "Bad"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Host": "evil.example"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_post:
+            urllib.request.urlopen(req_post, timeout=5)
+        assert exc_post.value.code == 403
+
+        # 3. Invalid category_id returns 400; unknown valid slug returns 404
+        for bad_cid in ("../bad", "BAD!", "a/b"):
+            with pytest.raises(urllib.error.HTTPError) as exc_bad:
+                _req(base, f"/api/categories/{urllib.parse.quote(bad_cid, safe='')}")
+            assert exc_bad.value.code == 400
+        with pytest.raises(urllib.error.HTTPError) as exc_404:
+            _req(base, "/api/categories/does-not-exist")
+        assert exc_404.value.code == 404
+
+        # 4. Empty valid category returns 200 with zero results
+        code, raw_empty = _req(base, "/api/categories/science")
+        assert code == 200
+        empty_data = json.loads(raw_empty)
+        assert empty_data["count"] == 0
+        assert empty_data["total"] == 0
+        assert empty_data["has_more"] is False
+
+        # 5. Bounded pagination works accurately
+        _, raw_p1 = _req(base, "/api/categories/pokemon?limit=1&offset=0")
+        p1 = json.loads(raw_p1)
+        assert p1["total"] == 2
+        assert p1["count"] == 1
+        assert p1["has_more"] is True
+        _, raw_p2 = _req(base, "/api/categories/pokemon?limit=1&offset=1")
+        p2 = json.loads(raw_p2)
+        assert p2["total"] == 2
+        assert p2["count"] == 1
+        assert p2["has_more"] is False
+        assert p1["results"][0]["registry_id"] != p2["results"][0]["registry_id"]
+
+        # 6. Out-of-range / non-integer pagination returns 400
+        for bad_qs in ("limit=0", "limit=101", "offset=-1", "limit=abc", "offset=xyz"):
+            with pytest.raises(urllib.error.HTTPError) as exc_q:
+                _req(base, f"/api/categories/pokemon?{bad_qs}")
+            assert exc_q.value.code == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

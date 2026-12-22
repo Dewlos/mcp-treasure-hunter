@@ -8,6 +8,7 @@ and keeps all personal annotations inside the local SQLite database.
 from __future__ import annotations
 
 import json
+import re
 import urllib.parse
 import webbrowser
 from http import HTTPStatus
@@ -572,6 +573,19 @@ init().catch(err => showToast('Error: ' + err.message));
 
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_CATEGORY_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+def _parse_bounded_int(raw: str, name: str, minimum: int, maximum: int | None = None) -> int:
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"Invalid integer for {name}: {raw!r}") from exc
+    if value < minimum:
+        raise ValueError(f"{name} must be >= {minimum}")
+    if maximum is not None and value > maximum:
+        raise ValueError(f"{name} must be <= {maximum}")
+    return value
 
 
 def is_safe_external_url(url: str | None) -> bool:
@@ -647,6 +661,10 @@ def create_server(
             path = parsed.path
             qs = urllib.parse.parse_qs(parsed.query)
 
+            if not _is_loopback_host_header(self.headers.get("Host")):
+                self._send_json({"error": "Forbidden: non-loopback Host header"}, status=403)
+                return
+
             if path == "/" or path == "/index.html":
                 raw = INDEX_HTML.encode("utf-8")
                 self.send_response(HTTPStatus.OK)
@@ -703,13 +721,43 @@ def create_server(
 
                     if path.startswith("/api/categories/"):
                         cid = urllib.parse.unquote(path[len("/api/categories/") :])
-                        limit = max(1, min(100, int(qs.get("limit", ["30"])[0])))
+                        if not _CATEGORY_ID_RE.match(cid):
+                            self._send_json({"error": f"Invalid category_id: {cid!r}"}, status=400)
+                            return
+                        limit = _parse_bounded_int(qs.get("limit", ["30"])[0], "limit", minimum=1, maximum=100)
+                        offset = _parse_bounded_int(qs.get("offset", ["0"])[0], "offset", minimum=0)
+                        has_cats = db.conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='categories'"
+                        ).fetchone()
+                        if has_cats is not None:
+                            cat_exists = db.conn.execute(
+                                "SELECT 1 FROM categories WHERE category_id = ?", (cid,)
+                            ).fetchone()
+                            if cat_exists is None:
+                                self._send_json({"error": f"Unknown category: {cid}"}, status=404)
+                                return
                         has_ac = db.conn.execute(
                             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='automated_classifications'"
                         ).fetchone()
                         if has_ac is None:
-                            self._send_json({"category_id": cid, "count": 0, "results": []})
+                            self._send_json(
+                                {
+                                    "category_id": cid,
+                                    "limit": limit,
+                                    "offset": offset,
+                                    "total": 0,
+                                    "has_more": False,
+                                    "count": 0,
+                                    "results": [],
+                                }
+                            )
                             return
+                        total = int(
+                            db.conn.execute(
+                                "SELECT COUNT(*) FROM automated_classifications WHERE category_id = ?",
+                                (cid,),
+                            ).fetchone()[0]
+                        )
                         rows = db.conn.execute(
                             """
                             SELECT s.registry_id, s.name, s.title, s.description,
@@ -719,15 +767,25 @@ def create_server(
                             JOIN servers s ON s.registry_id = a.registry_id
                             WHERE a.category_id = ?
                             ORDER BY COALESCE(a.confidence, 0) DESC, s.registry_id ASC
-                            LIMIT ?
+                            LIMIT ? OFFSET ?
                             """,
-                            (cid, limit),
+                            (cid, limit, offset),
                         ).fetchall()
                         results = [
                             {**dict(r), "classification_type": "automated_suggestion"}
                             for r in rows
                         ]
-                        self._send_json({"category_id": cid, "count": len(results), "results": results})
+                        self._send_json(
+                            {
+                                "category_id": cid,
+                                "limit": limit,
+                                "offset": offset,
+                                "total": total,
+                                "has_more": (offset + len(results)) < total,
+                                "count": len(results),
+                                "results": results,
+                            }
+                        )
                         return
 
                     if path == "/api/discover/gems":
