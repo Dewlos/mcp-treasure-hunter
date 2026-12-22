@@ -16,7 +16,7 @@ from mcp_treasure_hunter.discovery import DiscoveryStore
 from mcp_treasure_hunter.collector import resume_collection, start_collection
 from mcp_treasure_hunter.db import InventoryDatabase
 from mcp_treasure_hunter.exporter import export_csv, export_json, export_markdown
-from mcp_treasure_hunter.profiles import PlatformStore, VALID_ANNOTATION_SOURCES
+from mcp_treasure_hunter.profiles import PlatformStore, VALID_ANNOTATION_SOURCES, get_exclusive_group
 from mcp_treasure_hunter.reports import REPORT_TYPES, ReportEngine
 from mcp_treasure_hunter.web import serve as serve_web
 
@@ -162,6 +162,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p_lb_get.add_argument("registry_id")
     p_lb_get.add_argument("--profile", required=True)
     p_lb_get.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_lb_clear = lbl_sub.add_parser("clear", help="Clear the exclusive discovery label or review tag.")
+    p_lb_clear.add_argument("registry_id")
+    p_lb_clear.add_argument("--profile", required=True)
+    p_lb_clear.add_argument("--group", required=True, choices=["label", "tag"])
+    p_lb_clear.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
+    p_lb_conf = lbl_sub.add_parser("conflicts", help="Report legacy ambiguous multi-label conflicts (read-only).")
+    p_lb_conf.add_argument("--profile", default=None)
+    p_lb_conf.add_argument("--db", default=str(DEFAULT_DB_PATH))
 
     # note group (MCP Treasure Hunter 2.0)
     nt = top_sub.add_parser("note", help="Manage persistent personal research notes.")
@@ -329,14 +339,30 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(json.dumps(store.create_label(args.label_id, args.name, args.profile, args.description), indent=2))
                 return 0
             if args.command == "add":
-                rec = store.annotate_server(
-                    args.registry_id, args.profile, args.label,
-                    source=args.source, explanation=args.explanation,
-                )
+                group = get_exclusive_group(args.label) if args.source == "user" else None
+                if group is not None:
+                    rec = store.set_exclusive_selection(
+                        args.registry_id, args.profile, group, args.label, explanation=args.explanation,
+                    )
+                else:
+                    rec = store.annotate_server(
+                        args.registry_id, args.profile, args.label,
+                        source=args.source, explanation=args.explanation,
+                    )
                 print(json.dumps(rec, indent=2))
                 return 0
             if args.command == "for-server":
-                print(json.dumps(store.get_annotations(args.registry_id, args.profile), indent=2))
+                print(json.dumps({
+                    "selection": store.get_selection_state(args.registry_id, args.profile),
+                    "annotations": store.get_annotations(args.registry_id, args.profile),
+                }, indent=2))
+                return 0
+            if args.command == "clear":
+                state = store.set_exclusive_selection(args.registry_id, args.profile, args.group, None)
+                print(json.dumps(state, indent=2))
+                return 0
+            if args.command == "conflicts":
+                print(json.dumps(store.find_legacy_annotation_conflicts(args.profile), indent=2))
                 return 0
 
     if args.group == "note":

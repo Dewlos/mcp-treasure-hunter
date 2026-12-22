@@ -208,3 +208,40 @@ def test_unsafe_existing_profile_id_stays_readable_but_cannot_escape_exports(tmp
         with pytest.raises(ValueError, match="Unsafe profile_id"):
             engine.export_report("../legacy", report_type="all", out_dir=tmp_path / "reports", fmt="json")
         assert not (tmp_path / "legacy").exists()
+
+
+def test_exclusive_labels_and_tags_and_legacy_conflicts(tmp_path: Path) -> None:
+    with InventoryDatabase(tmp_path / "inv.db") as db:
+        _seed_servers(db)
+        store = PlatformStore(db)
+        store.create_profile("tyler", "Tyler")
+        store.create_profile("guest", "Guest")
+
+        # Set a custom non-exclusive label alongside exclusive label & tag
+        store.annotate_server("ca.example/archive", "tyler", "weekend-try", source="user")
+        s = store.set_exclusive_selection("ca.example/archive", "tyler", "label", "gem")
+        assert s["label"] == "gem" and s["tag"] is None
+
+        # Switching label replaces old label only; tag untouched
+        s = store.set_exclusive_selection("ca.example/archive", "tyler", "tag", "reviewed")
+        assert s["label"] == "gem" and s["tag"] == "reviewed"
+        s = store.set_exclusive_selection("ca.example/archive", "tyler", "label", "curiosity")
+        assert s["label"] == "curiosity" and s["tag"] == "reviewed"
+
+        # Profile isolation
+        store.set_exclusive_selection("ca.example/archive", "guest", "label", "caution")
+        assert store.get_selection_state("ca.example/archive", "tyler")["label"] == "curiosity"
+        assert store.get_selection_state("ca.example/archive", "guest")["label"] == "caution"
+
+        # Clear tag independently; custom label remains intact
+        s = store.set_exclusive_selection("ca.example/archive", "tyler", "tag", None)
+        assert s["label"] == "curiosity" and s["tag"] is None
+        assert any(a["label_id"] == "weekend-try" for a in store.get_annotations("ca.example/archive", "tyler"))
+
+        # Legacy ambiguous multi-label is detected without silent loss
+        store.annotate_server("io.example/curious", "tyler", "gem", source="user")
+        store.annotate_server("io.example/curious", "tyler", "favourite", source="user")
+        conflicts = store.find_legacy_annotation_conflicts("tyler")
+        assert len(conflicts) == 1
+        assert set(conflicts[0]["legacy_ambiguous_labels"]) == {"gem", "favourite"}
+        assert conflicts[0]["label"] is None

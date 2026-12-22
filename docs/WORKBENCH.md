@@ -8,8 +8,8 @@
 
 ## 2. Current Development Status
 - **Public beta published**: `v0.1.0-beta.1` (prerelease, public repository)
-- **Post-beta polish merged**: PR #12 (profile selection/refresh, Gems prefix stripping, read-only category browser, GET `Host` check, bounded pagination) and PR #13 (read-only `My Collection → Previously Discussed` view)
-- **Open PRs**: None (prior to this documentation PR)
+- **Active milestone**: **Milestone 01** (`feat/milestone-01-exclusive-labels-tags`, Issue #15) — five exclusive discovery labels + three exclusive review tags with icons
+- **Next milestone**: **Milestone 02** (Universal Area/Domain/Subject/Topic Taxonomy — do not start until Milestone 01 is reviewed/merged)
 
 ## 3. Where We Left Off
 - All v0.1.0-beta.1 and post-beta UI polish branches are squash-merged into `main` and synced with `origin/main`.
@@ -22,7 +22,7 @@
 ## 5. Implemented Capabilities
 - Resumable, cursor-based Official MCP Registry collector (`inventory collect|resume|status|export|validate`)
 - SQLite inventory with WAL mode, transactional batch commits, and FTS5 full-text search (`classify`)
-- Local user profiles, custom interests, multi-label annotations, and research notes with edit history (`profile`, `label`, `note`)
+- Local user profiles, custom interests, two independent single-choice groups (5 exclusive discovery labels: `💎 Gem`, `⭐ Favourite`, `🔎 Investigate`, `🧐 Curiosity`, `⚠️ Caution`; 3 exclusive review tags: `✅ Reviewed`, `🔄 Recheck`, `🚫 No Interest`), non-destructive legacy conflict reporting (`label conflicts`), and research notes with edit history (`profile`, `label`, `note`)
 - Personalized discovery (`discover gems|explore|surprise`), namespace diversity, and bracketed-prefix stripping
 - Read-only, rate-limited community statistics with per-host cooldowns (`community fetch|history|add-reference|references`)
 - Multi-format report exports (`report generate` — Markdown, HTML, CSV, JSON)
