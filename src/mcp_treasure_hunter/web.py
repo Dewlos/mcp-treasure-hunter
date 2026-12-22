@@ -1072,7 +1072,7 @@ def create_server(
                                 self._send_json({"action": "removed", "label_id": lid, "selection": state})
                             else:
                                 state = store.set_exclusive_selection(rid, pid, group, lid)
-                                self._send_json({"action": "set", "label_id": lid, "selection": state})
+                                self._send_json({"action": "added", "label_id": lid, "selection": state})
                         else:
                             if existing:
                                 store.remove_annotation(rid, pid, lid, source="user")
