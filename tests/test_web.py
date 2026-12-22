@@ -197,3 +197,63 @@ def test_url_scheme_validation_and_origin_and_path_traversal(tmp_path: Path) -> 
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_profile_counts_switching_and_readonly_category_browser(tmp_path: Path) -> None:
+    from mcp_treasure_hunter.classifier import ClassificationStore
+
+    db_path = tmp_path / "cat.db"
+    with InventoryDatabase(db_path) as db:
+        db.create_run("r1", api_version="v0.1", base_url="https://example.test", page_limit=10)
+        rec = parse_server_envelope(
+            {
+                "server": {
+                    "name": "io.example/poke",
+                    "title": "Poke Helper",
+                    "description": "Pokemon TCG card data.",
+                    "version": "1.0.0",
+                },
+                "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active", "isLatest": True}},
+            },
+            api_version="v0.1",
+        )
+        db.commit_page("r1", 1, None, None, [rec], [])
+        ClassificationStore(db).run_deterministic()
+
+    server = create_server(db_path=db_path, host="127.0.0.1", port=0)
+    port = server.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        # Index includes category browser & profile-refresh wiring (no localStorage required)
+        _, html = _req(base, "/")
+        assert "Browse Categories" in html
+        assert "onProfileChanged()" in html
+        assert "localStorage" not in html
+
+        # Create personal profile with interest + individual investigate promotion
+        _req(base, "/api/profiles", "POST", {"profile_id": "tyler", "display_name": "Tyler"})
+        _req(base, "/api/profiles/tyler/interests", "POST", {"display_name": "Pokemon", "description": "TCG"})
+        _req(base, "/api/labels/toggle", "POST", {"profile_id": "tyler", "registry_id": "io.example/poke", "label_id": "investigate"})
+
+        # /api/profiles exposes interest_count and annotation_count
+        _, raw_profs = _req(base, "/api/profiles")
+        profs = {p["profile_id"]: p for p in json.loads(raw_profs)}
+        assert profs["default"]["interest_count"] == 0
+        assert profs["tyler"]["interest_count"] == 1
+        assert profs["tyler"]["annotation_count"] == 1
+
+        # /api/categories returns automated suggestions read-only
+        _, raw_cats = _req(base, "/api/categories")
+        cats = {c["category_id"]: c for c in json.loads(raw_cats)}
+        assert cats["pokemon"]["server_count"] == 1
+
+        _, raw_poke = _req(base, "/api/categories/pokemon?profile=tyler")
+        poke = json.loads(raw_poke)
+        assert poke["count"] == 1
+        assert poke["results"][0]["classification_type"] == "automated_suggestion"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
