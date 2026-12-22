@@ -19,7 +19,12 @@ from typing import Any
 from mcp_treasure_hunter.community import CommunityStore
 from mcp_treasure_hunter.db import InventoryDatabase
 from mcp_treasure_hunter.discovery import DiscoveryStore
-from mcp_treasure_hunter.profiles import PlatformStore
+from mcp_treasure_hunter.profiles import (
+    EXCLUSIVE_LABELS,
+    EXCLUSIVE_TAGS,
+    PlatformStore,
+    get_exclusive_group,
+)
 from mcp_treasure_hunter.reports import REPORT_TYPES, ReportEngine
 
 INDEX_HTML = r"""<!doctype html>
@@ -137,14 +142,14 @@ INDEX_HTML = r"""<!doctype html>
     <div class="toolbar">
       <label for="collection-label" style="font-size:0.85rem;color:var(--muted);">Label:</label>
       <select id="collection-label">
-        <option value="favourite">Favourite</option>
-        <option value="gem">Gem</option>
-        <option value="investigate">Investigate</option>
-        <option value="curiosity">Curiosity</option>
-        <option value="caution">Caution</option>
-        <option value="reviewed">Reviewed</option>
-        <option value="recheck">Recheck</option>
-        <option value="not-interested">Not interested</option>
+        <option value="favourite">⭐ Favourite</option>
+        <option value="gem">💎 Gem</option>
+        <option value="investigate">🔎 Investigate</option>
+        <option value="curiosity">🧐 Curiosity</option>
+        <option value="caution">⚠️ Caution</option>
+        <option value="reviewed">✅ Reviewed</option>
+        <option value="recheck">🔄 Recheck</option>
+        <option value="not-interested">🚫 No Interest</option>
         <option value="__previously_discussed__">Previously Discussed</option>
       </select>
       <button class="btn primary" id="btn-load-collection">Refresh</button>
@@ -334,7 +339,7 @@ async function loadCategory() {
     if (item.evidence) card.appendChild(el('div', { class: 'meta' }, 'Rule hit: ' + item.evidence));
     const actions = el('div', { class: 'actions' },
       el('button', { class: 'btn small', onclick: () => openDetails(item.registry_id) }, 'Details'),
-      el('button', { class: 'btn small primary', onclick: () => quickLabel(item.registry_id, 'investigate') }, 'Add to Investigate'),
+      el('button', { class: 'btn small primary', onclick: () => quickLabel(item.registry_id, 'investigate') }, '🔎 Investigate'),
     );
     card.appendChild(actions);
     container.appendChild(card);
@@ -358,6 +363,22 @@ function renderActiveProfile() {
   }
 }
 
+const EXCLUSIVE_LABEL_OPTS = [
+  ['gem', '💎 Gem'],
+  ['favourite', '⭐ Favourite'],
+  ['investigate', '🔎 Investigate'],
+  ['curiosity', '🧐 Curiosity'],
+  ['caution', '⚠️ Caution'],
+];
+const EXCLUSIVE_TAG_OPTS = [
+  ['reviewed', '✅ Reviewed'],
+  ['recheck', '🔄 Recheck'],
+  ['not-interested', '🚫 No Interest'],
+];
+const LABEL_TEXT = Object.fromEntries([...EXCLUSIVE_LABEL_OPTS, ...EXCLUSIVE_TAG_OPTS]);
+
+function formatLabel(slug) { return LABEL_TEXT[slug] || slug; }
+
 function renderCards(container, items) {
   container.innerHTML = '';
   if (!items || !items.length) {
@@ -372,9 +393,9 @@ function renderCards(container, items) {
     if (item.explanation) card.appendChild(el('div', { class: 'reason' }, item.explanation));
     const actions = el('div', { class: 'actions' },
       el('button', { class: 'btn small', onclick: () => openDetails(item.registry_id) }, 'Details'),
-      el('button', { class: 'btn small fav', onclick: () => quickLabel(item.registry_id, 'favourite') }, 'Favourite'),
-      el('button', { class: 'btn small', onclick: () => quickLabel(item.registry_id, 'gem') }, 'Gem'),
-      el('button', { class: 'btn small', onclick: () => quickLabel(item.registry_id, 'not-interested') }, 'Dismiss'),
+      el('button', { class: 'btn small fav', onclick: () => quickLabel(item.registry_id, 'favourite') }, '⭐ Favourite'),
+      el('button', { class: 'btn small', onclick: () => quickLabel(item.registry_id, 'gem') }, '💎 Gem'),
+      el('button', { class: 'btn small', onclick: () => quickLabel(item.registry_id, 'not-interested') }, '🚫 No Interest'),
     );
     card.appendChild(actions);
     container.appendChild(card);
@@ -436,6 +457,15 @@ function appendExternalLink(parent, label, rawUrl) {
   }
 }
 
+async function setSelection(rid, group, value) {
+  await api('/api/selection/set', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile_id: currentProfile, registry_id: rid, group: group, value: value }),
+  });
+  showToast(value ? ('Set ' + group + ' to ' + formatLabel(value)) : ('Cleared ' + group));
+}
+
 async function openDetails(rid) {
   currentServerId = rid;
   switchScreen('details');
@@ -449,17 +479,44 @@ async function openDetails(rid) {
   appendExternalLink(body, 'Repository', d.server.repository_url);
   appendExternalLink(body, 'Website', d.server.website_url);
 
-  // Labels
-  const lblBar = el('div', { class: 'actions', style: 'margin:0.8rem 0;' });
-  const activeLabels = new Set((d.annotations || []).map(a => a.label_id));
-  for (const lbl of ['favourite', 'gem', 'investigate', 'curiosity', 'caution', 'reviewed', 'recheck', 'not-interested']) {
-    const isOn = activeLabels.has(lbl);
+  // Two independent single-choice groups
+  const sel = d.selection || { label: null, tag: null, legacy_ambiguous_labels: [], legacy_ambiguous_tags: [] };
+  if (sel.legacy_ambiguous_labels.length || sel.legacy_ambiguous_tags.length) {
+    const parts = [];
+    if (sel.legacy_ambiguous_labels.length) parts.push('labels: ' + sel.legacy_ambiguous_labels.map(formatLabel).join(', '));
+    if (sel.legacy_ambiguous_tags.length) parts.push('tags: ' + sel.legacy_ambiguous_tags.map(formatLabel).join(', '));
+    body.appendChild(el('div', { class: 'notice' }, 'Legacy multi-selection preserved (' + parts.join(' | ') + '). Choosing an option below replaces only that group.'));
+  }
+
+  body.appendChild(el('h3', { style: 'margin-bottom:0.4rem;' }, 'Discovery Label (choose at most one)'));
+  const lblBar = el('div', { class: 'actions', style: 'margin-bottom:0.75rem;' });
+  for (const [slug, text] of EXCLUSIVE_LABEL_OPTS) {
+    const isOn = sel.label === slug;
     lblBar.appendChild(el('button', {
       class: 'btn small' + (isOn ? ' primary' : ''),
-      onclick: async () => { await quickLabel(rid, lbl); openDetails(rid); }
-    }, (isOn ? '✓ ' : '') + lbl));
+      onclick: async () => { await setSelection(rid, 'label', isOn ? null : slug); openDetails(rid); }
+    }, text));
   }
+  lblBar.appendChild(el('button', {
+    class: 'btn small',
+    onclick: async () => { await setSelection(rid, 'label', null); openDetails(rid); }
+  }, 'Clear'));
   body.appendChild(lblBar);
+
+  body.appendChild(el('h3', { style: 'margin-bottom:0.4rem;' }, 'Review Tag (choose at most one)'));
+  const tagBar = el('div', { class: 'actions', style: 'margin-bottom:0.75rem;' });
+  for (const [slug, text] of EXCLUSIVE_TAG_OPTS) {
+    const isOn = sel.tag === slug;
+    tagBar.appendChild(el('button', {
+      class: 'btn small' + (isOn ? ' primary' : ''),
+      onclick: async () => { await setSelection(rid, 'tag', isOn ? null : slug); openDetails(rid); }
+    }, text));
+  }
+  tagBar.appendChild(el('button', {
+    class: 'btn small',
+    onclick: async () => { await setSelection(rid, 'tag', null); openDetails(rid); }
+  }, 'Clear'));
+  body.appendChild(tagBar);
 
   // Community stats
   body.appendChild(el('h3', null, 'Community Statistics'));
@@ -529,7 +586,7 @@ async function loadCollection() {
       card.appendChild(el('p', null, item.description || '(No description provided)'));
       if (item.labels && item.labels.length) {
         const badges = el('div');
-        for (const l of item.labels) badges.appendChild(el('span', { class: 'badge' }, l));
+        for (const l of item.labels) badges.appendChild(el('span', { class: 'badge' }, formatLabel(l)));
         card.appendChild(badges);
       }
       if (item.note_content) card.appendChild(el('pre', null, item.note_content));
@@ -857,6 +914,7 @@ def create_server(
                         self._send_json(
                             {
                                 "server": dict(row),
+                                "selection": pstore.get_selection_state(rid, profile_id),
                                 "annotations": pstore.get_annotations(rid, profile_id),
                                 "notes": pstore.list_notes(profile_id, rid),
                                 "community_history": cstore.get_history(rid),
@@ -986,21 +1044,42 @@ def create_server(
                         self._send_json(rec, status=201)
                         return
 
+                    if path == "/api/selection/set":
+                        store = PlatformStore(db)
+                        state = store.set_exclusive_selection(
+                            registry_id=body["registry_id"],
+                            profile_id=body["profile_id"],
+                            group=body["group"],
+                            value=body.get("value"),
+                            explanation=body.get("explanation"),
+                        )
+                        self._send_json(state)
+                        return
+
                     if path == "/api/labels/toggle":
                         store = PlatformStore(db)
                         pid = body["profile_id"]
                         rid = body["registry_id"]
                         lid = body["label_id"]
+                        group = get_exclusive_group(lid)
                         existing = [
                             a for a in store.get_annotations(rid, pid)
                             if a["label_id"] == lid and a["source"] == "user"
                         ]
-                        if existing:
-                            store.remove_annotation(rid, pid, lid, source="user")
-                            self._send_json({"action": "removed", "label_id": lid})
+                        if group is not None:
+                            if existing:
+                                state = store.set_exclusive_selection(rid, pid, group, None)
+                                self._send_json({"action": "removed", "label_id": lid, "selection": state})
+                            else:
+                                state = store.set_exclusive_selection(rid, pid, group, lid)
+                                self._send_json({"action": "set", "label_id": lid, "selection": state})
                         else:
-                            rec = store.annotate_server(rid, pid, lid, source="user")
-                            self._send_json({"action": "added", "annotation": rec})
+                            if existing:
+                                store.remove_annotation(rid, pid, lid, source="user")
+                                self._send_json({"action": "removed", "label_id": lid})
+                            else:
+                                rec = store.annotate_server(rid, pid, lid, source="user")
+                                self._send_json({"action": "added", "annotation": rec})
                         return
 
                     if path == "/api/notes":

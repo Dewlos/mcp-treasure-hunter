@@ -29,15 +29,37 @@ VALID_SOURCE_TYPES = (
 VALID_CONFIDENCE = ("high", "medium", "low", "insufficient_evidence")
 VALID_STANCES = ("supporting", "neutral", "concerning", "conflicting")
 
+EXCLUSIVE_LABELS: tuple[str, ...] = ("gem", "favourite", "investigate", "curiosity", "caution")
+EXCLUSIVE_TAGS: tuple[str, ...] = ("reviewed", "recheck", "not-interested")
+
+LABEL_DISPLAY_META: dict[str, tuple[str, str, str]] = {
+    # slug: (group, icon, display_label)
+    "gem": ("label", "💎", "Gem"),
+    "favourite": ("label", "⭐", "Favourite"),
+    "investigate": ("label", "🔎", "Investigate"),
+    "curiosity": ("label", "🧐", "Curiosity"),
+    "caution": ("label", "⚠️", "Caution"),
+    "reviewed": ("tag", "✅", "Reviewed"),
+    "recheck": ("tag", "🔄", "Recheck"),
+    "not-interested": ("tag", "🚫", "No Interest"),
+}
+
+
+def get_exclusive_group(label_id: str) -> str | None:
+    """Return 'label', 'tag', or None if `label_id` is a custom/non-exclusive annotation."""
+    meta = LABEL_DISPLAY_META.get(label_id)
+    return meta[0] if meta is not None else None
+
+
 DEFAULT_LABELS: list[tuple[str, str, str]] = [
-    ("gem", "Gem", "Particularly valuable discovery."),
-    ("investigate", "Investigate", "Needs additional research."),
-    ("curiosity", "Curiosity", "Interesting, unusual, or entertaining."),
-    ("favourite", "Favourite", "Personally important bookmark."),
-    ("not-interested", "Not interested", "Reviewed and intentionally skipped."),
-    ("caution", "Caution", "Concerns requiring investigation."),
-    ("reviewed", "Reviewed", "Evaluation completed."),
-    ("recheck", "Recheck", "Needs updated information or re-verification."),
+    ("gem", "💎 Gem", "Particularly valuable discovery."),
+    ("favourite", "⭐ Favourite", "Personally important bookmark."),
+    ("investigate", "🔎 Investigate", "Needs additional research."),
+    ("curiosity", "🧐 Curiosity", "Interesting, unusual, or entertaining."),
+    ("caution", "⚠️ Caution", "Concerns requiring investigation."),
+    ("reviewed", "✅ Reviewed", "Evaluation completed."),
+    ("recheck", "🔄 Recheck", "Needs updated information or re-verification."),
+    ("not-interested", "🚫 No Interest", "Reviewed and intentionally skipped."),
 ]
 
 UNKNOWN_SECURITY_STATE = "unknown"
@@ -499,6 +521,110 @@ class PlatformStore:
             (registry_id, profile_id),
         ).fetchall()
         return [dict(r) for r in rows]
+
+    def set_exclusive_selection(
+        self,
+        registry_id: str,
+        profile_id: str,
+        group: str,
+        value: str | None,
+        explanation: str | None = None,
+    ) -> dict[str, Any]:
+        """Atomically set or clear the single active user choice in `label` or `tag` group.
+
+        Leaves the other group and any custom/non-exclusive annotations untouched.
+        """
+        if group == "label":
+            group_members = EXCLUSIVE_LABELS
+        elif group == "tag":
+            group_members = EXCLUSIVE_TAGS
+        else:
+            raise ValueError(f"Invalid exclusive group: {group!r} (expected 'label' or 'tag')")
+
+        if value is not None and value not in group_members:
+            raise ValueError(f"Invalid {group} value: {value!r} (expected one of {group_members} or None)")
+
+        ts = utc_now_iso()
+        placeholders = ",".join("?" for _ in group_members)
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                f"""
+                DELETE FROM server_annotations
+                WHERE registry_id = ?
+                  AND profile_id = ?
+                  AND source = 'user'
+                  AND review_status = 'active'
+                  AND label_id IN ({placeholders})
+                """,
+                (registry_id, profile_id, *group_members),
+            )
+            if value is not None:
+                self.conn.execute(
+                    """
+                    INSERT INTO server_annotations (
+                        registry_id, profile_id, label_id, source, explanation,
+                        review_status, created_at, updated_at
+                    ) VALUES (?, ?, ?, 'user', ?, 'active', ?, ?)
+                    ON CONFLICT(registry_id, profile_id, label_id, source) DO UPDATE SET
+                        explanation = COALESCE(excluded.explanation, server_annotations.explanation),
+                        review_status = 'active',
+                        updated_at = excluded.updated_at
+                    """,
+                    (registry_id, profile_id, value, explanation, ts, ts),
+                )
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+        return self.get_selection_state(registry_id, profile_id)
+
+    def get_selection_state(self, registry_id: str, profile_id: str) -> dict[str, Any]:
+        """Return single-choice label & tag state without silently discarding legacy conflicts."""
+        rows = self.conn.execute(
+            """
+            SELECT label_id FROM server_annotations
+            WHERE registry_id = ? AND profile_id = ? AND source = 'user' AND review_status = 'active'
+            ORDER BY updated_at DESC, label_id ASC
+            """,
+            (registry_id, profile_id),
+        ).fetchall()
+        active_labels = [r[0] for r in rows if r[0] in EXCLUSIVE_LABELS]
+        active_tags = [r[0] for r in rows if r[0] in EXCLUSIVE_TAGS]
+        return {
+            "registry_id": registry_id,
+            "profile_id": profile_id,
+            "label": active_labels[0] if len(active_labels) == 1 else None,
+            "tag": active_tags[0] if len(active_tags) == 1 else None,
+            "legacy_ambiguous_labels": active_labels if len(active_labels) > 1 else [],
+            "legacy_ambiguous_tags": active_tags if len(active_tags) > 1 else [],
+        }
+
+    def find_legacy_annotation_conflicts(self, profile_id: str | None = None) -> list[dict[str, Any]]:
+        """Read-only report of any server/profile with >1 active user label or tag in the same group."""
+        if profile_id is not None:
+            pairs = self.conn.execute(
+                """
+                SELECT DISTINCT registry_id, profile_id FROM server_annotations
+                WHERE profile_id = ? AND source = 'user' AND review_status = 'active'
+                ORDER BY profile_id ASC, registry_id ASC
+                """,
+                (profile_id,),
+            ).fetchall()
+        else:
+            pairs = self.conn.execute(
+                """
+                SELECT DISTINCT registry_id, profile_id FROM server_annotations
+                WHERE source = 'user' AND review_status = 'active'
+                ORDER BY profile_id ASC, registry_id ASC
+                """
+            ).fetchall()
+        conflicts: list[dict[str, Any]] = []
+        for rid, pid in pairs:
+            st = self.get_selection_state(rid, pid)
+            if st["legacy_ambiguous_labels"] or st["legacy_ambiguous_tags"]:
+                conflicts.append(st)
+        return conflicts
 
     # --- Research Notes (with history) ---
 

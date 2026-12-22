@@ -390,3 +390,53 @@ def test_previously_discussed_collection_view(tmp_path: Path) -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_exclusive_labels_tags_api_and_icons(tmp_path: Path) -> None:
+    db_path = tmp_path / "excl.db"
+    with InventoryDatabase(db_path) as db:
+        db.create_run("r1", api_version="v0.1", base_url="https://example.test", page_limit=10)
+        rec = parse_server_envelope(
+            {
+                "server": {"name": "io.example/excl", "title": "Excl", "description": "Test.", "version": "1.0.0"},
+                "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active", "isLatest": True}},
+            },
+            api_version="v0.1",
+        )
+        db.commit_page("r1", 1, None, None, [rec], [])
+
+    server = create_server(db_path=db_path, host="127.0.0.1", port=0)
+    port = server.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        _, html = _req(base, "/")
+        for token in ("💎 Gem", "⭐ Favourite", "🔎 Investigate", "🧐 Curiosity", "⚠️ Caution", "✅ Reviewed", "🔄 Recheck", "🚫 No Interest"):
+            assert token in html
+
+        _req(base, "/api/profiles", "POST", {"profile_id": "u1", "display_name": "U1"})
+        _, r1 = _req(base, "/api/selection/set", "POST", {"profile_id": "u1", "registry_id": "io.example/excl", "group": "label", "value": "gem"})
+        assert json.loads(r1)["label"] == "gem"
+
+        # Toggle another label in the same group replaces it
+        _, r2 = _req(base, "/api/labels/toggle", "POST", {"profile_id": "u1", "registry_id": "io.example/excl", "label_id": "curiosity"})
+        assert json.loads(r2)["selection"]["label"] == "curiosity"
+
+        # Setting a tag leaves label intact
+        _, r3 = _req(base, "/api/selection/set", "POST", {"profile_id": "u1", "registry_id": "io.example/excl", "group": "tag", "value": "recheck"})
+        st3 = json.loads(r3)
+        assert st3["label"] == "curiosity" and st3["tag"] == "recheck"
+
+        # Clear label via API; tag stays intact
+        _, r4 = _req(base, "/api/selection/set", "POST", {"profile_id": "u1", "registry_id": "io.example/excl", "group": "label", "value": None})
+        st4 = json.loads(r4)
+        assert st4["label"] is None and st4["tag"] == "recheck"
+
+        # Server details exposes selection
+        _, det = _req(base, "/api/servers/io.example%2Fexcl?profile=u1")
+        assert json.loads(det)["selection"]["tag"] == "recheck"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
