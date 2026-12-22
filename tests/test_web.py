@@ -343,3 +343,50 @@ def test_get_host_validation_and_category_pagination_and_errors(tmp_path: Path) 
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_previously_discussed_collection_view(tmp_path: Path) -> None:
+    from mcp_treasure_hunter.profiles import PlatformStore
+
+    db_path = tmp_path / "hist.db"
+    with InventoryDatabase(db_path) as db:
+        db.create_run("r1", api_version="v0.1", base_url="https://example.test", page_limit=10)
+        rec = parse_server_envelope(
+            {
+                "server": {"name": "io.example/hist-one", "title": "Hist One", "description": "Historical MCP.", "version": "1.0.0"},
+                "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active", "isLatest": True}},
+            },
+            api_version="v0.1",
+        )
+        db.commit_page("r1", 1, None, None, [rec], [])
+        pstore = PlatformStore(db)
+        pstore.create_profile("tyler", "Tyler")
+        pstore.annotate_server("io.example/hist-one", "tyler", "investigate", source="user")
+        pstore.add_note(
+            "tyler",
+            "io.example/hist-one",
+            "Historical code: B03\nHistorical categories: canadian-economics, canadian-government-public-data\nOriginal description: Test.",
+            tags=["copilot-historical", "previously-discussed"],
+        )
+
+    server = create_server(db_path=db_path, host="127.0.0.1", port=0)
+    port = server.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        _, html = _req(base, "/")
+        assert "Previously Discussed" in html
+        _, raw = _req(base, "/api/notes/previously-discussed?profile=tyler&limit=10&offset=0")
+        data = json.loads(raw)
+        assert data["total"] == 1
+        assert data["count"] == 1
+        assert data["has_more"] is False
+        item = data["results"][0]
+        assert item["registry_id"] == "io.example/hist-one"
+        assert item["historical_categories"] == "canadian-economics, canadian-government-public-data"
+        assert item["labels"] == ["investigate"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

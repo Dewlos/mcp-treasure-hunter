@@ -145,6 +145,7 @@ INDEX_HTML = r"""<!doctype html>
         <option value="reviewed">Reviewed</option>
         <option value="recheck">Recheck</option>
         <option value="not-interested">Not interested</option>
+        <option value="__previously_discussed__">Previously Discussed</option>
       </select>
       <button class="btn primary" id="btn-load-collection">Refresh</button>
     </div>
@@ -512,8 +513,35 @@ async function openDetails(rid) {
 
 async function loadCollection() {
   const lbl = document.getElementById('collection-label').value;
+  const container = document.getElementById('collection-results');
+  if (lbl === '__previously_discussed__') {
+    const data = await api('/api/notes/previously-discussed?profile=' + encodeURIComponent(currentProfile) + '&limit=100&offset=0');
+    container.innerHTML = '';
+    if (!data.results || !data.results.length) {
+      container.appendChild(el('div', { class: 'panel' }, 'No previously discussed discoveries recorded for this profile.'));
+      return;
+    }
+    for (const item of data.results) {
+      const card = el('div', { class: 'card' });
+      card.appendChild(el('h3', null, item.title || item.registry_id));
+      card.appendChild(el('div', { class: 'meta' }, item.registry_id + (item.registry_status ? ' • ' + item.registry_status : '') + ' • Previously Discussed'));
+      if (item.historical_categories) card.appendChild(el('div', { class: 'meta' }, 'Historical category: ' + item.historical_categories));
+      card.appendChild(el('p', null, item.description || '(No description provided)'));
+      if (item.labels && item.labels.length) {
+        const badges = el('div');
+        for (const l of item.labels) badges.appendChild(el('span', { class: 'badge' }, l));
+        card.appendChild(badges);
+      }
+      if (item.note_content) card.appendChild(el('pre', null, item.note_content));
+      card.appendChild(el('div', { class: 'actions' },
+        el('button', { class: 'btn small', onclick: () => openDetails(item.registry_id) }, 'Details')
+      ));
+      container.appendChild(card);
+    }
+    return;
+  }
   const data = await api('/api/collection?profile=' + encodeURIComponent(currentProfile) + '&label=' + encodeURIComponent(lbl));
-  renderCards(document.getElementById('collection-results'), data.results);
+  renderCards(container, data.results);
 }
 
 document.getElementById('btn-gems').onclick = loadGems;
@@ -833,6 +861,78 @@ def create_server(
                                 "notes": pstore.list_notes(profile_id, rid),
                                 "community_history": cstore.get_history(rid),
                                 "community_references": cstore.list_references(rid),
+                            }
+                        )
+                        return
+
+                    if path == "/api/notes/previously-discussed":
+                        profile_id = qs.get("profile", ["default"])[0]
+                        limit = _parse_bounded_int(qs.get("limit", ["50"])[0], "limit", minimum=1, maximum=100)
+                        offset = _parse_bounded_int(qs.get("offset", ["0"])[0], "offset", minimum=0)
+                        rows = db.conn.execute(
+                            """
+                            SELECT n.note_id, n.registry_id, n.content, n.tags_json, n.updated_at,
+                                   s.name, s.title, s.description, s.registry_status, s.repository_url
+                            FROM research_notes n
+                            JOIN servers s ON s.registry_id = n.registry_id
+                            WHERE n.profile_id = ?
+                              AND n.tags_json LIKE '%"previously-discussed"%'
+                            ORDER BY n.updated_at DESC, n.registry_id ASC
+                            LIMIT ? OFFSET ?
+                            """,
+                            (profile_id, limit, offset),
+                        ).fetchall()
+                        total = int(
+                            db.conn.execute(
+                                """
+                                SELECT COUNT(*) FROM research_notes
+                                WHERE profile_id = ? AND tags_json LIKE '%"previously-discussed"%'
+                                """,
+                                (profile_id,),
+                            ).fetchone()[0]
+                        )
+                        results: list[dict[str, Any]] = []
+                        for r in rows:
+                            labels = [
+                                lr[0]
+                                for lr in db.conn.execute(
+                                    """
+                                    SELECT label_id FROM server_annotations
+                                    WHERE profile_id = ? AND registry_id = ? AND review_status = 'active'
+                                    ORDER BY label_id ASC
+                                    """,
+                                    (profile_id, r["registry_id"]),
+                                ).fetchall()
+                            ]
+                            hist_cats = ""
+                            for line in (r["content"] or "").splitlines():
+                                if line.startswith("Historical categories:"):
+                                    hist_cats = line.split(":", 1)[1].strip()
+                                    break
+                            results.append(
+                                {
+                                    "registry_id": r["registry_id"],
+                                    "name": r["name"],
+                                    "title": r["title"],
+                                    "description": r["description"],
+                                    "registry_status": r["registry_status"],
+                                    "repository_url": r["repository_url"],
+                                    "historical_categories": hist_cats,
+                                    "labels": labels,
+                                    "note_id": r["note_id"],
+                                    "note_content": r["content"],
+                                    "updated_at": r["updated_at"],
+                                }
+                            )
+                        self._send_json(
+                            {
+                                "profile_id": profile_id,
+                                "limit": limit,
+                                "offset": offset,
+                                "total": total,
+                                "has_more": (offset + len(results)) < total,
+                                "count": len(results),
+                                "results": results,
                             }
                         )
                         return
