@@ -14,6 +14,7 @@ from mcp_treasure_hunter.client import RegistryClient
 from mcp_treasure_hunter.community import CommunityStore
 from mcp_treasure_hunter.discovery import DiscoveryStore
 from mcp_treasure_hunter.functions import FunctionStore
+from mcp_treasure_hunter.platforms_datatypes import PlatformDataTypeStore
 from mcp_treasure_hunter.collector import resume_collection, start_collection
 from mcp_treasure_hunter.db import InventoryDatabase
 from mcp_treasure_hunter.exporter import export_csv, export_json, export_markdown
@@ -299,6 +300,27 @@ def _build_parser() -> argparse.ArgumentParser:
     p_fn_srv.add_argument("registry_id")
     p_fn_srv.add_argument("--db", default=str(DEFAULT_DB_PATH))
 
+    # platforms / datatypes groups (Milestone 04)
+    for grp, helptxt in (
+        ("platforms", "Platform classification: runtime, transport, integration."),
+        ("datatypes", "Data type classification (what data servers handle)."),
+    ):
+        gp = top_sub.add_parser(grp, help=helptxt)
+        gp_sub = gp.add_subparsers(dest="command", required=True)
+        p_i = gp_sub.add_parser("init", help="Seed the vocabulary.")
+        p_i.add_argument("--db", default=str(DEFAULT_DB_PATH))
+        p_r = gp_sub.add_parser("run", help="Run deterministic classification rules.")
+        p_r.add_argument("--db", default=str(DEFAULT_DB_PATH))
+        p_r.add_argument("--source-id", default="official")
+        p_r.add_argument("--limit", type=int, default=None)
+        p_l = gp_sub.add_parser("list", help="List vocabulary with server counts.")
+        p_l.add_argument("--db", default=str(DEFAULT_DB_PATH))
+        if grp == "platforms":
+            p_l.add_argument("--kind", choices=["runtime", "transport", "integration"], default=None)
+        p_s = gp_sub.add_parser("for-server", help="Show assignments for a server.")
+        p_s.add_argument("registry_id")
+        p_s.add_argument("--db", default=str(DEFAULT_DB_PATH))
+
     return parser
 
 
@@ -470,6 +492,29 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 0
             if args.command == "for-server":
                 print(json.dumps(store.for_server(args.registry_id), indent=2))
+                return 0
+
+    if args.group in ("platforms", "datatypes"):
+        is_plat = args.group == "platforms"
+        with InventoryDatabase(args.db) as db:
+            store = PlatformDataTypeStore(db)
+            if args.command == "init":
+                key = "platforms_seeded" if is_plat else "data_types_seeded"
+                n = store.seed_platforms() if is_plat else store.seed_data_types()
+                print(json.dumps({key: n}, indent=2))
+                return 0
+            if args.command == "run":
+                runner = store.run_platforms if is_plat else store.run_data_types
+                res = runner(source_id=args.source_id, limit=args.limit)
+                print(json.dumps(res.__dict__, indent=2))
+                return 0
+            if args.command == "list":
+                items = store.list_platforms(getattr(args, "kind", None)) if is_plat else store.list_data_types()
+                print(json.dumps(items, indent=2))
+                return 0
+            if args.command == "for-server":
+                items = store.platforms_for_server(args.registry_id) if is_plat else store.data_types_for_server(args.registry_id)
+                print(json.dumps(items, indent=2))
                 return 0
 
     if args.group == "taxonomy":
