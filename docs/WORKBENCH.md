@@ -7,17 +7,20 @@
 - **Type**: Local-first Official MCP Registry discovery, classification, and research companion (zero runtime dependencies, Python 3.11+ stdlib only)
 
 ## 2. Current Development Status
+- **Status**: `PAUSED - beta feedback collection` (updated `2026-12-23`)
+- **Current branch**: `main` (synced with `origin/main` at `6eb764c`)
 - **Latest published beta**: `v0.1.0-beta.3` (prerelease, `62db81a`)
-- **Active milestone**: **Milestone 04** (`feat/milestone-04-platforms-datatypes`) — Platform and Data Type classification (PR open, awaiting review; not merged or released)
+- **Latest merged milestone**: **Milestone 04** — Platform and Data Type classification, merged into `main` via PR #19 (`6eb764c`)
 - **Previous milestone**: Milestone 03 (universal function classification) merged via PR #18 (`50fc78c`)
 
 ## 3. Where We Left Off
-- All v0.1.0-beta.1 and post-beta UI polish branches are squash-merged into `main` and synced with `origin/main`.
-- Project is ready to pause cleanly while gathering beta feedback.
+- Milestones 01–04 (through PR #19, `6eb764c`) and all beta UI polish branches are squash-merged into `main` and synced with `origin/main`.
+- Development is paused for beta feedback collection.
 
 ## 4. Stable Commit
 - **Branch**: `main`
-- **Commit**: `62db81aecc8fd9a313ddb486fbbb27cb90047532` (`v0.1.0-beta.3`)
+- **Commit**: `6eb764c4989551b9b355e7886cfc120e01038db3` (`6eb764c`, Milestone 04 / PR #19)
+- **Latest tagged prerelease**: `62db81aecc8fd9a313ddb486fbbb27cb90047532` (`v0.1.0-beta.3`)
 
 ## 5. Implemented Capabilities
 - Resumable, cursor-based Official MCP Registry collector (`inventory collect|resume|status|export|validate`)
@@ -28,7 +31,7 @@
 - Multi-format report exports (`report generate` — Markdown, HTML, CSV, JSON)
 - Loopback-only (`127.0.0.1`) local web UI with URL scheme guard, report path-traversal guard, GET/POST `Host` and POST `Origin` checks, strict Windows exclusive port binding, read-only **Browse Categories**, and **Previously Discussed** view
 
-## 6. Milestone 04 — Platforms & Data Types
+## 6. Milestone 04 — Platforms & Data Types (Merged via PR #19)
 - Module `platforms_datatypes.py`; additive tables `platform_types`, `server_platform_assignments`, `data_types`, `server_data_type_assignments` (all carry `source_id` default `official`, `rule_version`, `confidence`, `evidence`).
 - Platforms: `runtime` (npm, pypi, oci-docker), `transport` (stdio, sse, streamable-http), `integration` (SaaS + operating systems). Runtime/transport come from `packages_json` / `remotes_json` (confidence 1.0); integration and data types use text rules over name/title/description (0.5–0.8). Unmatched servers stay unresolved.
 - Re-run replaces rows only for scanned servers of the given `source_id` (all rule versions); unscanned servers and other sources are preserved.
@@ -71,7 +74,7 @@
 - Do not force-push or rewrite history.
 
 ## 12. Next Recommended Action
-- Pause active feature work and gather beta feedback from GitHub issue forms.
+- Review beta feedback submitted through GitHub issue forms before starting post-beta feature work.
 
 ## 13. Five-Item Shutdown Checklist
 1. Confirm `git status` is clean and `main` matches `origin/main`.
@@ -85,4 +88,3 @@
 2. `git fetch origin` (read-only check for remote updates; compare `HEAD` vs. `origin/main` before deciding whether to merge/pull).
 3. `.venv\Scripts\pytest.exe -q` (confirm offline tests pass).
 4. `.venv\Scripts\mcp-treasure-hunter.exe web --db data/inventory.db` and open the printed `http://127.0.0.1:<port>/` URL.
-```
