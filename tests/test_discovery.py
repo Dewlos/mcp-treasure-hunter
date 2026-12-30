@@ -79,6 +79,25 @@ def test_fts5_gems_namespace_diversity_and_notes_untouched(tmp_path: Path):
         )
 
 
+def test_surprise_excludes_interests_without_losing_eligible_results(tmp_path: Path):
+    with InventoryDatabase(tmp_path / "test.db") as db:
+        store = DiscoveryStore(db)
+        store.platform.create_profile("p", "Explorer")
+        store.platform.add_interest("p", "obsidian", "Obsidian")
+
+        for i in range(120):
+            _add(db, f"matching-{i:03}", "Obsidian integration")
+        for i in range(5):
+            _add(db, f"eligible-{i:03}", "Weather forecasts")
+
+        first = store.surprise("p", seed="fixed", limit=5, exclude_interests=True)
+        assert len(first) == 5
+        assert {item["registry_id"] for item in first} == {
+            f"eligible-{i:03}" for i in range(5)
+        }
+        assert first == store.surprise("p", seed="fixed", limit=5, exclude_interests=True)
+
+
 def test_gems_ignores_bracketed_metadata_prefixes(tmp_path: Path):
     with InventoryDatabase(tmp_path / "test.db") as db:
         _add(db, "io.unrelated/cat", "E-commerce product category manager with zero interest overlap")

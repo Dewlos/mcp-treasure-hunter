@@ -298,20 +298,34 @@ class DiscoveryStore:
             for i in profile["interests"]
             for t in _tokens(i["display_name"] + " " + _strip_metadata_prefixes(i["description"]))
         }
-        overfetch = min(limit * 10, 500)
-        picked = heapq.nsmallest(
-            overfetch,
-            id_rows,
-            key=lambda r: hashlib.sha256(prefix + r[0].encode("utf-8")).digest(),
-        )
-        results: list[dict[str, Any]] = []
-        for item in self._hydrate([r[0] for r in picked]):
-            words = _tokens(" ".join(str(item.get(k) or "") for k in ("name", "title", "description")))
-            if interest_tokens and interest_tokens.intersection(words):
-                continue
-            results.append(
-                {**item, "explanation": f"Outside established interests (seed={seed})."}
+        eligible = (
+            row for row in self.db.conn.execute(
+                """
+                SELECT s.registry_id, s.name, s.title, s.description
+                FROM servers s
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM server_annotations a
+                    WHERE a.registry_id = s.registry_id
+                      AND a.profile_id = ?
+                      AND a.label_id = 'not-interested'
+                      AND a.review_status = 'active'
+                )
+                """,
+                (profile_id,),
             )
-            if len(results) >= limit:
-                break
-        return results
+            if not interest_tokens.intersection(
+                _tokens(" ".join(str(row[k] or "") for k in ("name", "title", "description")))
+            )
+        )
+        picked = heapq.nsmallest(
+            limit,
+            eligible,
+            key=lambda row: (
+                hashlib.sha256(prefix + row["registry_id"].encode("utf-8")).digest(),
+                row["registry_id"],
+            ),
+        )
+        return [
+            {**item, "explanation": f"Outside established interests (seed={seed})."}
+            for item in self._hydrate([row["registry_id"] for row in picked])
+        ]
